@@ -2,6 +2,7 @@
 import { isAuthenticated, login, logout, getCurrentUser } from './auth.js';
 import { initProveedores } from './modules/proveedores.js';
 import { initArticulos } from './modules/articulos.js';
+import { initArticuloDetalle } from './modules/articulo_detalle.js';
 import { initDashboard } from './modules/dashboard.js';
 import { initListasPrecios } from './modules/listas_precios.js';
 import { initPlanificacion } from './modules/planificacion.js';
@@ -64,8 +65,11 @@ function showMainApp() {
     // Configurar navegación
     setupNavigation();
     
-    // Cargar dashboard por defecto
-    loadModule('dashboard');
+    // Escuchar cambios de hash para el router
+    window.addEventListener('hashchange', handleRoute);
+    
+    // Ejecutar router inicial
+    handleRoute();
 }
 
 function setupNavigation() {
@@ -74,18 +78,56 @@ function setupNavigation() {
     navItems.forEach(item => {
         item.addEventListener('click', (e) => {
             e.preventDefault();
-            
-            // Remover clase active de todos
-            navItems.forEach(nav => nav.classList.remove('active'));
-            
-            // Agregar clase active al clickeado
-            item.classList.add('active');
-            
-            // Cargar módulo correspondiente
             const module = item.dataset.module;
-            loadModule(module);
+            if (module) {
+                window.location.hash = `#${module}`;
+            }
         });
     });
+}
+
+async function handleRoute() {
+    const hash = window.location.hash || '#dashboard';
+    
+    // Verificar si es la ruta de detalle de artículo: #articulos/:id
+    const articuloDetalleMatch = hash.match(/^#articulos\/(\d+)/);
+    
+    let baseModule = 'dashboard';
+    if (articuloDetalleMatch) {
+        baseModule = 'articulos';
+    } else {
+        const cleanHash = hash.replace(/^#/, '').split('?')[0];
+        if (cleanHash) {
+            baseModule = cleanHash;
+        }
+    }
+    
+    // Marcar activo en el sidebar
+    const navItems = document.querySelectorAll('.nav-item');
+    navItems.forEach(nav => {
+        if (nav.dataset.module === baseModule) {
+            nav.classList.add('active');
+        } else {
+            nav.classList.remove('active');
+        }
+    });
+    
+    if (articuloDetalleMatch) {
+        const articuloId = parseInt(articuloDetalleMatch[1]);
+        const moduleTitle = document.getElementById('current-module-title');
+        if (moduleTitle) moduleTitle.textContent = 'Detalle de Artículo';
+        
+        try {
+            showLoading();
+            await initArticuloDetalle(articuloId);
+            hideLoading();
+        } catch (error) {
+            console.error('Error loading articulo detalle:', error);
+            hideLoading();
+        }
+    } else {
+        await loadModule(baseModule);
+    }
 }
 
 async function loadModule(moduleName) {
@@ -147,52 +189,6 @@ async function loadModule(moduleName) {
     }
 }
 
-function renderDashboard() {
-    return `
-        <div class="card">
-            <div class="card-header">
-                <h2 class="card-title">Dashboard</h2>
-            </div>
-            <div class="card-body">
-                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 20px;">
-                    <div class="card">
-                        <div class="card-body">
-                            <h3>Proveedores</h3>
-                            <p style="font-size: 32px; font-weight: bold; color: var(--primary-color);">-</p>
-                            <p>Total activos</p>
-                        </div>
-                    </div>
-                    <div class="card">
-                        <div class="card-body">
-                            <h3>Artículos</h3>
-                            <p style="font-size: 32px; font-weight: bold; color: var(--secondary-color);">-</p>
-                            <p>En catálogo</p>
-                        </div>
-                    </div>
-                    <div class="card">
-                        <div class="card-body">
-                            <h3>Competencias Activas</h3>
-                            <p style="font-size: 32px; font-weight: bold; color: var(--success-color);">-</p>
-                            <p>En proceso</p>
-                        </div>
-                    </div>
-                    <div class="card">
-                        <div class="card-body">
-                            <h3>Órdenes de Compra</h3>
-                            <p style="font-size: 32px; font-weight: bold; color: var(--warning-color);">-</p>
-                            <p>Este mes</p>
-                        </div>
-                    </div>
-                </div>
-                <div class="mt-3">
-                    <h3>Bienvenido al Sistema de Gestión de Compras</h3>
-                    <p>Seleccione un módulo del menú lateral para comenzar.</p>
-                </div>
-            </div>
-        </div>
-    `;
-}
-
 function showLoading() {
     document.getElementById('loading-overlay').style.display = 'flex';
 }
@@ -200,4 +196,3 @@ function showLoading() {
 function hideLoading() {
     document.getElementById('loading-overlay').style.display = 'none';
 }
-
