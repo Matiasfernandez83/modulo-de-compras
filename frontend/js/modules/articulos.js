@@ -1,19 +1,67 @@
-// Módulo de artículos con doble click, historial de compras y template Excel
+// Módulo de artículos con paginación server-side, filtros, ordenamiento, búsqueda y navegabilidad por hash
 import { ArticulosAPI, API } from '../api.js';
 
 let articulos = [];
 let categorias = [];
-let subcategorias = [];
+let rubrosData = [];
 let editingId = null;
+let debounceTimer = null;
+
+let estado = {
+    q: '',
+    rubro: '',
+    subrubro: '',
+    page: 1,
+    perPage: 50,
+    sort: 'nombre',
+    order: 'asc',
+    total: 0,
+    pages: 0
+};
 
 export async function initArticulos() {
+    const savedState = sessionStorage.getItem('articulos:estado');
+    if (savedState) {
+        try {
+            const parsed = JSON.parse(savedState);
+            estado = { ...estado, ...parsed };
+        } catch {}
+    }
     renderArticulosView();
-    await loadCategorias();
+    await Promise.all([
+        loadCategorias(),
+        loadRubros()
+    ]);
+    poblarSelectsFiltro();
     await loadArticulos();
+}
+
+function guardarEstado() {
+    sessionStorage.setItem('articulos:estado', JSON.stringify({
+        q: estado.q,
+        rubro: estado.rubro,
+        subrubro: estado.subrubro,
+        page: estado.page,
+        perPage: estado.perPage,
+        sort: estado.sort,
+        order: estado.order
+    }));
+}
+
+function escapeHtml(str) {
+    if (str === null || str === undefined) return '';
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
 }
 
 function renderArticulosView() {
     const contentArea = document.getElementById('content-area');
+    if (!contentArea) return;
+
     contentArea.innerHTML = `
         <div class="card">
             <div class="card-header">
@@ -34,35 +82,44 @@ function renderArticulosView() {
                     </button>
                 </div>
             </div>
-            <p style="padding: 8px 16px; margin:0; color:#666; font-size:0.85rem">
-                💡 <strong>Doble click</strong> en una fila para ver historial de compras y precios del artículo
-            </p>
-            <div style="padding: 8px 16px;">
-                <input type="text" id="articulos-buscador" placeholder="🔍 Buscar por código, código Softland, nombre o rubro..."
-                       style="width:100%; padding:8px 12px; border:1px solid #ddd; border-radius:6px"
-                       oninput="window.articulosModule.filtrar(this.value)">
+
+            <!-- Barra de Filtros -->
+            <div style="padding: 16px; background-color: #f8f9fa; border-bottom: 1px solid #eee; display: flex; flex-wrap: wrap; gap: 12px; align-items: center;">
+                <div style="flex: 1; min-width: 200px;">
+                    <input type="text" id="filtro-q" class="form-control" placeholder="Buscar por código, nombre, rubro..." value="${escapeHtml(estado.q)}">
+                </div>
+                <div style="min-width: 160px;">
+                    <select id="filtro-rubro" class="form-control">
+                        <option value="">Todos los rubros</option>
+                    </select>
+                </div>
+                <div style="min-width: 160px;">
+                    <select id="filtro-subrubro" class="form-control">
+                        <option value="">Todos los subrubros</option>
+                    </select>
+                </div>
+                <div style="min-width: 130px; display: flex; align-items: center; gap: 6px;">
+                    <label for="filtro-per-page" style="margin:0; font-size: 0.85rem; color: #666; white-space: nowrap;">Mostrar:</label>
+                    <select id="filtro-per-page" class="form-control" style="width: auto;">
+                        <option value="25" ${estado.perPage === 25 ? 'selected' : ''}>25</option>
+                        <option value="50" ${estado.perPage === 50 ? 'selected' : ''}>50</option>
+                        <option value="100" ${estado.perPage === 100 ? 'selected' : ''}>100</option>
+                        <option value="200" ${estado.perPage === 200 ? 'selected' : ''}>200</option>
+                    </select>
+                </div>
+                <div>
+                    <button class="btn btn-secondary btn-sm" onclick="window.articulosModule.limpiarFiltros()">Limpiar filtros</button>
+                </div>
             </div>
+
+            <p style="padding: 8px 16px; margin:0; color:#666; font-size:0.85rem">
+                💡 <strong>Doble click</strong> en una fila para abrir el detalle del artículo (Ctrl+click en el código para abrirlo en otra pestaña)
+            </p>
             <div class="card-body">
                 <div id="articulos-table-container">
                     <div class="flex-center" style="padding: 40px;">
                         <div class="spinner"></div>
                     </div>
-                </div>
-            </div>
-        </div>
-
-        <!-- Modal detalle/historial artículo (doble click) -->
-        <div id="articulo-detalle-modal" class="modal-overlay" style="display: none;">
-            <div class="modal modal-lg">
-                <div class="modal-header">
-                    <h3 class="modal-title" id="articulo-detalle-titulo">Detalle del Artículo</h3>
-                    <button class="modal-close" onclick="document.getElementById('articulo-detalle-modal').style.display='none'">&times;</button>
-                </div>
-                <div class="modal-body" id="articulo-detalle-body">
-                    <div class="flex-center"><div class="spinner"></div></div>
-                </div>
-                <div class="modal-footer">
-                    <button class="btn btn-secondary" onclick="document.getElementById('articulo-detalle-modal').style.display='none'">Cerrar</button>
                 </div>
             </div>
         </div>
@@ -104,41 +161,34 @@ function renderArticulosView() {
                 <div class="modal-body">
                     <form id="articulo-form">
                         <div class="form-group">
-                            <label for="art-categoria">Categoría (rubro)</label>
-                            <div style="display:flex; gap:6px;">
-                                <select id="art-categoria" name="categoria_id" style="flex:1"
-                                        onchange="window.articulosModule.onCategoriaChange()">
-                                    <option value="">Seleccione...</option>
-                                </select>
-                                <button type="button" class="btn btn-secondary btn-sm" title="Nueva categoría"
-                                        onclick="window.articulosModule.nuevaCategoria()">+</button>
-                            </div>
+                            <label for="art-codigo">Código Interno *</label>
+                            <input type="text" id="art-codigo" name="codigo_interno" required>
                         </div>
                         <div class="form-group">
-                            <label for="art-subcategoria">Subcategoría (subrubro)</label>
-                            <div style="display:flex; gap:6px;">
-                                <select id="art-subcategoria" name="subcategoria_id" style="flex:1"
-                                        onchange="window.articulosModule.onSubcategoriaChange()">
-                                    <option value="">Seleccione...</option>
-                                </select>
-                                <button type="button" class="btn btn-secondary btn-sm" title="Nueva subcategoría"
-                                        onclick="window.articulosModule.nuevaSubcategoria()">+</button>
-                            </div>
-                        </div>
-                        <div class="form-group">
-                            <label for="art-codigo">Código Interno</label>
-                            <input type="text" id="art-codigo" name="codigo_interno"
-                                   placeholder="Se genera automáticamente al elegir rubro y subrubro">
-                            <small style="color:#666">Formato Polaris: rubro (3 letras) + subrubro (3 letras) + número. Ej: FIAFFF001</small>
+                            <label for="art-codigo-softland">Código Softland</label>
+                            <input type="text" id="art-codigo-softland" name="codigo_softland">
                         </div>
                         <div class="form-group">
                             <label for="art-nombre">Nombre *</label>
-                            <input type="text" id="art-nombre" name="nombre" required
-                                   placeholder="Ej: PANCETA SALADA - CALCHAQUI - X KG.">
+                            <input type="text" id="art-nombre" name="nombre" required>
                         </div>
                         <div class="form-group">
                             <label for="art-descripcion">Descripción</label>
                             <input type="text" id="art-descripcion" name="descripcion">
+                        </div>
+                        <div class="form-group">
+                            <label for="art-rubro">Rubro</label>
+                            <input type="text" id="art-rubro" name="rubro">
+                        </div>
+                        <div class="form-group">
+                            <label for="art-subrubro">Subrubro</label>
+                            <input type="text" id="art-subrubro" name="subrubro">
+                        </div>
+                        <div class="form-group">
+                            <label for="art-categoria">Categoría</label>
+                            <select id="art-categoria" name="categoria_id">
+                                <option value="">Seleccione...</option>
+                            </select>
                         </div>
                         <div class="form-group">
                             <label for="art-unidad">Unidad de Medida</label>
@@ -154,13 +204,107 @@ function renderArticulosView() {
         </div>
     `;
 
+    setupFiltrosEvents();
     setupDragAndDrop();
+}
+
+function setupFiltrosEvents() {
+    const inputQ = document.getElementById('filtro-q');
+    const selectRubro = document.getElementById('filtro-rubro');
+    const selectSubrubro = document.getElementById('filtro-subrubro');
+    const selectPerPage = document.getElementById('filtro-per-page');
+
+    if (inputQ) {
+        inputQ.addEventListener('input', (e) => {
+            clearTimeout(debounceTimer);
+            debounceTimer = setTimeout(() => {
+                estado.q = e.target.value;
+                estado.page = 1;
+                guardarEstado();
+                loadArticulos();
+            }, 300);
+        });
+    }
+
+    if (selectRubro) {
+        selectRubro.addEventListener('change', (e) => {
+            estado.rubro = e.target.value;
+            estado.subrubro = '';
+            estado.page = 1;
+            poblarSubrubros();
+            guardarEstado();
+            loadArticulos();
+        });
+    }
+
+    if (selectSubrubro) {
+        selectSubrubro.addEventListener('change', (e) => {
+            estado.subrubro = e.target.value;
+            estado.page = 1;
+            guardarEstado();
+            loadArticulos();
+        });
+    }
+
+    if (selectPerPage) {
+        selectPerPage.addEventListener('change', (e) => {
+            estado.perPage = parseInt(e.target.value) || 50;
+            estado.page = 1;
+            guardarEstado();
+            loadArticulos();
+        });
+    }
 }
 
 async function loadCategorias() {
     try {
         categorias = await ArticulosAPI.getCategorias();
     } catch { categorias = []; }
+}
+
+async function loadRubros() {
+    try {
+        rubrosData = await ArticulosAPI.getRubros();
+    } catch { rubrosData = []; }
+}
+
+function poblarSelectsFiltro() {
+    const selectRubro = document.getElementById('filtro-rubro');
+    if (!selectRubro) return;
+
+    selectRubro.innerHTML = '<option value="">Todos los rubros</option>';
+    (rubrosData || []).forEach(item => {
+        if (item.rubro) {
+            const opt = document.createElement('option');
+            opt.value = item.rubro;
+            opt.textContent = item.rubro;
+            if (item.rubro === estado.rubro) opt.selected = true;
+            selectRubro.appendChild(opt);
+        }
+    });
+
+    poblarSubrubros();
+}
+
+function poblarSubrubros() {
+    const selectSubrubro = document.getElementById('filtro-subrubro');
+    if (!selectSubrubro) return;
+
+    selectSubrubro.innerHTML = '<option value="">Todos los subrubros</option>';
+    if (!estado.rubro) return;
+
+    const itemRubro = (rubrosData || []).find(r => r.rubro === estado.rubro);
+    const subrubros = itemRubro ? itemRubro.subrubros : [];
+
+    subrubros.forEach(sub => {
+        if (sub) {
+            const opt = document.createElement('option');
+            opt.value = sub;
+            opt.textContent = sub;
+            if (sub === estado.subrubro) opt.selected = true;
+            selectSubrubro.appendChild(opt);
+        }
+    });
 }
 
 function poblarSelectCategorias() {
@@ -170,243 +314,195 @@ function poblarSelectCategorias() {
     (categorias || []).forEach(c => {
         const opt = document.createElement('option');
         opt.value = c.id;
-        opt.textContent = c.prefijo ? `${c.nombre} (${c.prefijo})` : c.nombre;
+        opt.textContent = c.nombre;
         sel.appendChild(opt);
     });
-}
-
-async function cargarSubcategorias(categoriaId, seleccionar = null) {
-    const sel = document.getElementById('art-subcategoria');
-    if (!sel) return;
-    sel.innerHTML = '<option value="">Seleccione...</option>';
-    if (!categoriaId) { subcategorias = []; return; }
-    try {
-        subcategorias = await ArticulosAPI.getSubcategorias(categoriaId);
-    } catch { subcategorias = []; }
-    subcategorias.forEach(s => {
-        const opt = document.createElement('option');
-        opt.value = s.id;
-        opt.textContent = `${s.nombre} (${s.prefijo})`;
-        sel.appendChild(opt);
-    });
-    if (seleccionar) sel.value = seleccionar;
-}
-
-async function onCategoriaChange() {
-    const categoriaId = document.getElementById('art-categoria').value;
-    document.getElementById('art-codigo').value = '';
-    await cargarSubcategorias(categoriaId);
-}
-
-async function onSubcategoriaChange() {
-    // Al editar no se regenera el código: el artículo ya tiene uno
-    if (editingId) return;
-    const categoriaId = document.getElementById('art-categoria').value;
-    const subcategoriaId = document.getElementById('art-subcategoria').value;
-    if (!categoriaId || !subcategoriaId) return;
-    try {
-        const r = await ArticulosAPI.proximoCodigo(categoriaId, subcategoriaId);
-        document.getElementById('art-codigo').value = r.codigo;
-    } catch (e) {
-        console.error('No se pudo generar el código:', e);
-    }
-}
-
-async function nuevaCategoria() {
-    const nombre = prompt('Nombre de la nueva categoría (rubro):');
-    if (!nombre) return;
-    const prefijo = prompt('Prefijo de 3 letras para los códigos (ej: FIA, GOL, FYV).\nDejá vacío para generarlo automáticamente:') || null;
-    try {
-        const r = await ArticulosAPI.createCategoria({ nombre, prefijo });
-        categorias = await ArticulosAPI.getCategorias();
-        poblarSelectCategorias();
-        document.getElementById('art-categoria').value = r.id;
-        await onCategoriaChange();
-    } catch (e) {
-        alert('Error al crear la categoría: ' + e.message);
-    }
-}
-
-async function nuevaSubcategoria() {
-    const categoriaId = document.getElementById('art-categoria').value;
-    if (!categoriaId) { alert('Primero elegí una categoría'); return; }
-    const nombre = prompt('Nombre de la nueva subcategoría (subrubro):');
-    if (!nombre) return;
-    const prefijo = prompt('Prefijo de 3 letras para los códigos (ej: FFF, ALF, FRU).\nDejá vacío para generarlo automáticamente:') || null;
-    try {
-        const r = await ArticulosAPI.createSubcategoria({ categoria_id: categoriaId, nombre, prefijo });
-        await cargarSubcategorias(categoriaId, r.id);
-        await onSubcategoriaChange();
-    } catch (e) {
-        alert('Error al crear la subcategoría: ' + e.message);
-    }
 }
 
 async function loadArticulos() {
+    const container = document.getElementById('articulos-table-container');
+    if (container) {
+        container.innerHTML = '<div class="flex-center" style="padding: 40px;"><div class="spinner"></div></div>';
+    }
+
     try {
-        articulos = await ArticulosAPI.getAll();
+        const resp = await ArticulosAPI.getAll({
+            q: estado.q,
+            rubro: estado.rubro,
+            subrubro: estado.subrubro,
+            page: estado.page,
+            per_page: estado.perPage,
+            sort: estado.sort,
+            order: estado.order
+        });
+
+        if (resp && typeof resp === 'object' && Array.isArray(resp.items)) {
+            articulos = resp.items;
+            estado.total = resp.total || 0;
+            estado.page = resp.page || 1;
+            estado.perPage = resp.per_page || 50;
+            estado.pages = resp.pages || 0;
+        } else if (Array.isArray(resp)) {
+            articulos = resp;
+            estado.total = resp.length;
+            estado.page = 1;
+            estado.pages = 1;
+        } else {
+            articulos = [];
+            estado.total = 0;
+            estado.pages = 0;
+        }
+
+        guardarEstado();
         renderArticulosTable();
     } catch (error) {
         console.error('Error loading articulos:', error);
-        document.getElementById('articulos-table-container').innerHTML =
-            '<p class="error-message">Error al cargar artículos</p>';
+        if (container) {
+            container.innerHTML = '<p class="error-message">Error al cargar artículos</p>';
+        }
     }
 }
 
-let filtroTexto = '';
-
-function filtrar(texto) {
-    filtroTexto = (texto || '').toLowerCase();
-    renderArticulosTable();
+function getSortIndicator(field) {
+    if (estado.sort !== field) return '';
+    return estado.order === 'asc' ? ' ▲' : ' ▼';
 }
 
 function renderArticulosTable() {
     const container = document.getElementById('articulos-table-container');
+    if (!container) return;
 
     if (articulos.length === 0) {
-        container.innerHTML = '<p class="text-center">No hay artículos registrados.</p>';
+        container.innerHTML = '<p class="text-center" style="padding: 20px;">No se encontraron artículos con los filtros aplicados.</p>';
         return;
     }
 
-    let visibles = articulos;
-    if (filtroTexto) {
-        visibles = articulos.filter(a =>
-            `${a.codigo_interno} ${a.codigo_softland || ''} ${a.nombre || ''} ${a.descripcion || ''} ${a.categoria_nombre || ''} ${a.subcategoria_nombre || ''}`
-                .toLowerCase().includes(filtroTexto));
-    }
-    // Con catálogos grandes, renderizar de a 300 filas mantiene la página ágil
-    const LIMITE = 300;
-    const recortado = visibles.length > LIMITE;
+    const fromItem = (estado.page - 1) * estado.perPage + 1;
+    const toItem = Math.min(estado.page * estado.perPage, estado.total);
+    const infoText = estado.total > 0 ? `Mostrando ${fromItem}–${toItem} de ${estado.total} artículos` : 'Mostrando 0 de 0 artículos';
 
     const html = `
-        <p style="margin:0 0 8px; color:#666; font-size:0.85rem">
-            Mostrando ${recortado ? LIMITE : visibles.length} de ${visibles.length} artículos${recortado ? ' — refiná la búsqueda para ver el resto' : ''}
-        </p>
         <table class="table" id="articulos-tabla">
             <thead>
                 <tr>
-                    <th>Código</th>
-                    <th>Cód. Softland</th>
-                    <th>Nombre</th>
-                    <th>Rubro / Subrubro</th>
+                    <th style="cursor:pointer" onclick="window.articulosModule.changeSort('codigo_interno')">
+                        Código${getSortIndicator('codigo_interno')}
+                    </th>
+                    <th style="cursor:pointer" onclick="window.articulosModule.changeSort('codigo_softland')">
+                        Cód. Softland${getSortIndicator('codigo_softland')}
+                    </th>
+                    <th style="cursor:pointer" onclick="window.articulosModule.changeSort('nombre')">
+                        Nombre${getSortIndicator('nombre')}
+                    </th>
+                    <th style="cursor:pointer" onclick="window.articulosModule.changeSort('rubro')">
+                        Rubro / Subrubro${getSortIndicator('rubro')}
+                    </th>
+                    <th>Categoría</th>
                     <th>Unidad</th>
                     <th>Acciones</th>
                 </tr>
             </thead>
             <tbody>
-                ${visibles.slice(0, LIMITE).map(a => `
-                    <tr data-id="${a.id}" style="cursor:pointer" title="Doble click para ver historial">
-                        <td><strong>${a.codigo_interno}</strong></td>
-                        <td>${a.codigo_softland || '-'}</td>
-                        <td>${a.nombre || a.descripcion}</td>
-                        <td>${a.categoria || a.categoria_nombre || '-'}${a.subcategoria_nombre ? ' / ' + a.subcategoria_nombre : ''}</td>
-                        <td>${a.unidad_medida || '-'}</td>
+                ${articulos.map(a => {
+                    const rubroStr = [a.rubro, a.subrubro].filter(Boolean).map(escapeHtml).join(' / ') || '-';
+                    return `
+                    <tr data-id="${a.id}" style="cursor:pointer">
+                        <td>
+                            <a href="#articulos/${a.id}" style="color: var(--primary-color); font-weight: bold; text-decoration: underline;" onclick="event.stopPropagation();">
+                                ${escapeHtml(a.codigo_interno)}
+                            </a>
+                        </td>
+                        <td>${escapeHtml(a.codigo_softland || '-')}</td>
+                        <td>${escapeHtml(a.nombre || a.descripcion)}</td>
+                        <td>${rubroStr}</td>
+                        <td>${escapeHtml(a.categoria || a.categoria_nombre || '-')}</td>
+                        <td>${escapeHtml(a.unidad_medida || '-')}</td>
                         <td onclick="event.stopPropagation()">
                             <button class="btn btn-sm btn-secondary"
                                     onclick="window.articulosModule.editArticulo(${a.id})">✏️ Editar</button>
                         </td>
                     </tr>
-                `).join('')}
+                    `;
+                }).join('')}
             </tbody>
         </table>
+
+        <!-- Paginador -->
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 16px; flex-wrap: wrap; gap: 12px;">
+            <div style="font-size: 0.9rem; color: #666;">
+                ${infoText}
+            </div>
+            <div style="display: flex; align-items: center; gap: 8px;">
+                <button class="btn btn-secondary btn-sm" ${estado.page <= 1 ? 'disabled' : ''} onclick="window.articulosModule.irAPagina(1)">« Primera</button>
+                <button class="btn btn-secondary btn-sm" ${estado.page <= 1 ? 'disabled' : ''} onclick="window.articulosModule.irAPagina(${estado.page - 1})">‹ Anterior</button>
+                <span style="font-size: 0.9rem;">Página ${estado.page} de ${estado.pages || 1}</span>
+                <button class="btn btn-secondary btn-sm" ${estado.page >= estado.pages ? 'disabled' : ''} onclick="window.articulosModule.irAPagina(${estado.page + 1})">Siguiente ›</button>
+                <button class="btn btn-secondary btn-sm" ${estado.page >= estado.pages ? 'disabled' : ''} onclick="window.articulosModule.irAPagina(${estado.pages})">Última »</button>
+                
+                <div style="display: inline-flex; align-items: center; gap: 4px; margin-left: 8px;">
+                    <input type="number" id="input-ir-pagina" min="1" max="${estado.pages || 1}" style="width: 60px;" class="form-control form-control-sm" placeholder="${estado.page}">
+                    <button class="btn btn-secondary btn-sm" onclick="window.articulosModule.submitIrAPagina()">Ir</button>
+                </div>
+            </div>
+        </div>
     `;
 
     container.innerHTML = html;
 
-    // Doble click en fila → detalle + historial
+    // Doble click en fila → navega al detalle por hash
     document.querySelectorAll('#articulos-tabla tbody tr').forEach(tr => {
         tr.addEventListener('dblclick', () => {
             const id = parseInt(tr.dataset.id);
-            verDetalleArticulo(id);
+            if (id) {
+                window.location.hash = `#articulos/${id}`;
+            }
         });
     });
 }
 
-async function verDetalleArticulo(id) {
-    const art = articulos.find(a => a.id === id);
-    if (!art) return;
-
-    document.getElementById('articulo-detalle-titulo').textContent =
-        `${art.codigo_interno} — ${art.nombre || art.descripcion}`;
-    document.getElementById('articulo-detalle-body').innerHTML =
-        '<div class="flex-center" style="padding:30px"><div class="spinner"></div></div>';
-    document.getElementById('articulo-detalle-modal').style.display = 'flex';
-
-    try {
-        const [compras, precios] = await Promise.all([
-            API.get(`/articulos/${id}/historial-compras`),
-            API.get(`/articulos/${id}/historial-precios`)
-        ]);
-
-        const datosBasicos = `
-            <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-bottom:20px">
-                <div><p><strong>Código:</strong> ${art.codigo_interno}</p>
-                     <p><strong>Código Softland:</strong> ${art.codigo_softland || '-'}</p>
-                     <p><strong>Nombre:</strong> ${art.nombre || art.descripcion}</p>
-                     <p><strong>Categoría:</strong> ${art.categoria || art.categoria_nombre || '-'}${art.subcategoria_nombre ? ' / ' + art.subcategoria_nombre : ''}</p></div>
-                <div><p><strong>Unidad:</strong> ${art.unidad_medida || '-'}</p>
-                     <p><strong>Alta:</strong> ${art.fecha_creacion ? new Date(art.fecha_creacion).toLocaleDateString('es-AR') : '-'}</p></div>
-            </div>`;
-
-        const tablaCompras = compras.length === 0
-            ? '<p class="text-muted">Sin órdenes de compra registradas para este artículo</p>'
-            : `<div class="table-responsive">
-                <table class="table">
-                    <thead><tr>
-                        <th>N° OC</th><th>Fecha</th><th>Proveedor</th>
-                        <th>Cantidad</th><th>Precio Unit.</th><th>Subtotal</th><th>Estado</th>
-                    </tr></thead>
-                    <tbody>
-                        ${compras.map(c => `<tr>
-                            <td><strong>${c.numero || c.comprobante_id}</strong></td>
-                            <td>${c.fecha_emision ? new Date(c.fecha_emision).toLocaleDateString('es-AR') : '-'}</td>
-                            <td>${c.proveedor}</td>
-                            <td>${c.cantidad}</td>
-                            <td>$${(c.precio_unitario || 0).toLocaleString('es-AR', {minimumFractionDigits:2})}</td>
-                            <td>$${(c.subtotal || 0).toLocaleString('es-AR', {minimumFractionDigits:2})}</td>
-                            <td><span class="badge badge-info">${c.estado || '-'}</span></td>
-                        </tr>`).join('')}
-                    </tbody>
-                </table>
-               </div>`;
-
-        const tablaPrecios = precios.length === 0
-            ? '<p class="text-muted">Sin historial de precios para este artículo</p>'
-            : `<div class="table-responsive">
-                <table class="table">
-                    <thead><tr>
-                        <th>Lista</th><th>Proveedor</th><th>Vigencia</th>
-                        <th>Precio Bruto</th><th>Desc %</th><th>IVA %</th><th>Precio Neto</th>
-                    </tr></thead>
-                    <tbody>
-                        ${precios.map(p => `<tr>
-                            <td>${p.lista}</td>
-                            <td>${p.proveedor}</td>
-                            <td>${p.fecha_vigencia ? new Date(p.fecha_vigencia).toLocaleDateString('es-AR') : '-'}</td>
-                            <td>$${(p.precio_bruto || 0).toLocaleString('es-AR', {minimumFractionDigits:2})}</td>
-                            <td>${p.descuento_porcentaje || 0}%</td>
-                            <td>${p.iva_porcentaje || 0}%</td>
-                            <td><strong>$${(p.precio_neto || 0).toLocaleString('es-AR', {minimumFractionDigits:2})}</strong></td>
-                        </tr>`).join('')}
-                    </tbody>
-                </table>
-               </div>`;
-
-        document.getElementById('articulo-detalle-body').innerHTML = `
-            ${datosBasicos}
-            <h4 style="border-bottom:2px solid var(--primary-color); padding-bottom:6px; margin-bottom:12px">
-                📋 Historial de Órdenes de Compra (${compras.length})
-            </h4>
-            ${tablaCompras}
-            <h4 style="border-bottom:2px solid var(--primary-color); padding-bottom:6px; margin:20px 0 12px">
-                💰 Historial de Listas de Precios (${precios.length})
-            </h4>
-            ${tablaPrecios}
-        `;
-    } catch (e) {
-        document.getElementById('articulo-detalle-body').innerHTML =
-            '<p class="error-message">Error al cargar el historial</p>';
+function changeSort(field) {
+    if (estado.sort === field) {
+        estado.order = estado.order === 'asc' ? 'desc' : 'asc';
+    } else {
+        estado.sort = field;
+        estado.order = 'asc';
     }
+    estado.page = 1;
+    guardarEstado();
+    loadArticulos();
+}
+
+function irAPagina(p) {
+    if (p < 1 || (estado.pages > 0 && p > estado.pages)) return;
+    estado.page = p;
+    guardarEstado();
+    loadArticulos();
+}
+
+function submitIrAPagina() {
+    const input = document.getElementById('input-ir-pagina');
+    if (!input) return;
+    const p = parseInt(input.value);
+    if (!isNaN(p)) {
+        irAPagina(p);
+    }
+}
+
+function limpiarFiltros() {
+    estado.q = '';
+    estado.rubro = '';
+    estado.subrubro = '';
+    estado.page = 1;
+    
+    const inputQ = document.getElementById('filtro-q');
+    if (inputQ) inputQ.value = '';
+    
+    const selectRubro = document.getElementById('filtro-rubro');
+    if (selectRubro) selectRubro.value = '';
+    
+    poblarSubrubros();
+    guardarEstado();
+    loadArticulos();
 }
 
 function showUploadModal() {
@@ -423,7 +519,6 @@ function showCreateModal() {
     document.getElementById('articulo-modal-titulo').textContent = 'Nuevo Artículo';
     document.getElementById('articulo-form').reset();
     poblarSelectCategorias();
-    document.getElementById('art-subcategoria').innerHTML = '<option value="">Seleccione...</option>';
     document.getElementById('articulo-modal').style.display = 'flex';
 }
 
@@ -436,11 +531,13 @@ function editArticulo(id) {
     poblarSelectCategorias();
 
     document.getElementById('art-codigo').value = a.codigo_interno || '';
+    document.getElementById('art-codigo-softland').value = a.codigo_softland || '';
     document.getElementById('art-nombre').value = a.nombre || '';
     document.getElementById('art-descripcion').value = a.descripcion || '';
+    document.getElementById('art-rubro').value = a.rubro || '';
+    document.getElementById('art-subrubro').value = a.subrubro || '';
     document.getElementById('art-categoria').value = a.categoria_id || '';
     document.getElementById('art-unidad').value = a.unidad_medida || '';
-    cargarSubcategorias(a.categoria_id, a.subcategoria_id || null);
 
     document.getElementById('articulo-modal').style.display = 'flex';
 }
@@ -452,11 +549,13 @@ function closeModal() {
 
 async function saveArticulo() {
     const data = {
-        codigo_interno: document.getElementById('art-codigo').value || null,
+        codigo_interno: document.getElementById('art-codigo').value,
+        codigo_softland: document.getElementById('art-codigo-softland').value,
         nombre: document.getElementById('art-nombre').value,
         descripcion: document.getElementById('art-descripcion').value,
+        rubro: document.getElementById('art-rubro').value,
+        subrubro: document.getElementById('art-subrubro').value,
         categoria_id: document.getElementById('art-categoria').value || null,
-        subcategoria_id: document.getElementById('art-subcategoria').value || null,
         unidad_medida: document.getElementById('art-unidad').value,
     };
 
@@ -469,6 +568,8 @@ async function saveArticulo() {
             alert('Artículo creado exitosamente');
         }
         closeModal();
+        await loadRubros();
+        poblarSelectsFiltro();
         await loadArticulos();
     } catch (error) {
         alert('Error al guardar artículo: ' + error.message);
@@ -532,7 +633,11 @@ async function handleFile(file) {
                 ✅ Importación exitosa. Insertados: ${data.insertados || 0} de ${data.total || 0}
                 ${data.errores?.length ? `<br><small>${data.errores.join(', ')}</small>` : ''}
             </div>`;
-            setTimeout(() => loadArticulos(), 1000);
+            setTimeout(async () => {
+                await loadRubros();
+                poblarSelectsFiltro();
+                await loadArticulos();
+            }, 1000);
         } else {
             resultDiv.innerHTML = `<div class="error-message">❌ ${data.error || 'Error al procesar'}</div>`;
         }
@@ -549,11 +654,8 @@ window.articulosModule = {
     closeModal,
     saveArticulo,
     exportar,
-    onCategoriaChange,
-    onSubcategoriaChange,
-    nuevaCategoria,
-    nuevaSubcategoria,
-    filtrar,
+    changeSort,
+    irAPagina,
+    submitIrAPagina,
+    limpiarFiltros
 };
-
-

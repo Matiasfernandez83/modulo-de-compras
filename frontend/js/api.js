@@ -115,9 +115,22 @@ export const ProveedoresAPI = {
 };
 
 export const ArticulosAPI = {
-    getAll: (categoriaId = null) => {
-        const query = categoriaId ? `?categoria_id=${categoriaId}` : '';
-        return API.get(`/articulos${query}`);
+    getAll: (params = null) => {
+        if (typeof params === 'number' || typeof params === 'string') {
+            params = { categoria_id: params };
+        }
+        if (!params || typeof params !== 'object') {
+            return API.get('/articulos');
+        }
+        const searchParams = new URLSearchParams();
+        Object.keys(params).forEach(key => {
+            const val = params[key];
+            if (val !== null && val !== undefined && val !== '') {
+                searchParams.append(key, val);
+            }
+        });
+        const query = searchParams.toString();
+        return API.get(`/articulos${query ? `?${query}` : ''}`);
     },
     getById: (id) => API.get(`/articulos/${id}`),
     create: (data) => API.post('/articulos', data),
@@ -127,7 +140,8 @@ export const ArticulosAPI = {
     getSubcategorias: (categoriaId) => API.get(`/articulos/subcategorias?categoria_id=${categoriaId}`),
     createSubcategoria: (data) => API.post('/articulos/subcategorias', data),
     proximoCodigo: (categoriaId, subcategoriaId) =>
-        API.get(`/articulos/proximo-codigo?categoria_id=${categoriaId}&subcategoria_id=${subcategoriaId}`)
+        API.get(`/articulos/proximo-codigo?categoria_id=${categoriaId}&subcategoria_id=${subcategoriaId}`),
+    getRubros: () => API.get('/articulos/rubros')
 };
 
 export const ListasPreciosAPI = {

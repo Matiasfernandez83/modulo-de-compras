@@ -63,7 +63,13 @@ def seed_bom(conn):
             if _descripciones_similares(nombre, descripcion):
                 return art_id
         # 2) crear artículo nuevo en su categoría
-        sub = subcats.get(categoria) or subcats.get('FERRETERIA')
+        sub = subcats.get(categoria) or next(iter(subcats.values()), None)
+        if not sub:
+            first_sub = cursor.execute("SELECT s.id, c.prefijo || s.prefijo, s.categoria_id FROM subcategorias s JOIN categorias c ON s.categoria_id = c.id LIMIT 1").fetchone()
+            if first_sub:
+                sub = (first_sub[0], first_sub[1], first_sub[2])
+            else:
+                sub = (None, 'ART', None)
         codigo = proximo_codigo(sub[1])
         cursor.execute("""
             INSERT INTO articulos (codigo_interno, nombre, categoria_id, subcategoria_id,

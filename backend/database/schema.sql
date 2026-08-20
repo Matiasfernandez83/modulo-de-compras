@@ -72,13 +72,18 @@ CREATE TABLE IF NOT EXISTS subcategorias (
 CREATE TABLE IF NOT EXISTS articulos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     codigo_interno TEXT UNIQUE NOT NULL,
+    codigo_softland TEXT,
     nombre TEXT NOT NULL,
     descripcion TEXT,
     categoria_id INTEGER,
+    subcategoria_id INTEGER,
+    rubro TEXT,
+    subrubro TEXT,
     unidad_medida TEXT,
     activo BOOLEAN DEFAULT 1,
     fecha_creacion DATETIME DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (categoria_id) REFERENCES categorias(id)
+    FOREIGN KEY (categoria_id) REFERENCES categorias(id),
+    FOREIGN KEY (subcategoria_id) REFERENCES subcategorias(id)
 );
 
 -- Tabla de Mapeo de Códigos de Proveedor
@@ -375,6 +380,9 @@ CREATE TABLE IF NOT EXISTS controles (
 
 -- Índices para mejorar performance
 CREATE INDEX IF NOT EXISTS idx_articulos_codigo ON articulos(codigo_interno);
+CREATE INDEX IF NOT EXISTS idx_articulos_softland ON articulos(codigo_softland);
+CREATE INDEX IF NOT EXISTS idx_articulos_nombre ON articulos(nombre);
+CREATE INDEX IF NOT EXISTS idx_articulos_rubro ON articulos(rubro, subrubro);
 CREATE INDEX IF NOT EXISTS idx_mapeo_proveedor ON mapeo_codigos_proveedor(proveedor_id, codigo_proveedor);
 CREATE INDEX IF NOT EXISTS idx_lista_precios_vigencia ON listas_precios(fecha_vigencia, fecha_vencimiento);
 CREATE INDEX IF NOT EXISTS idx_comprobantes_tipo ON comprobantes(tipo);

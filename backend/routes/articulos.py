@@ -55,46 +55,152 @@ def _generar_codigo(cursor, categoria_id, subcategoria_id):
 @articulos_bp.route('', methods=['GET'])
 @login_required
 def get_articulos():
-    """Obtener todos los artículos"""
+    """Obtener artículos con soporte de paginación, filtros y ordenamiento"""
     conn = get_db()
     cursor = conn.cursor()
 
+    q = request.args.get('q')
+    rubro = request.args.get('rubro')
+    subrubro = request.args.get('subrubro')
     categoria_id = request.args.get('categoria_id', type=int)
     activo = request.args.get('activo', 1, type=int)
-    # Paginación opcional: sin ?page= se devuelve la lista completa (compatible con el frontend actual)
-    page = request.args.get('page', type=int)
-    per_page = min(request.args.get('per_page', 50, type=int), 200)
+    sort = request.args.get('sort', 'nombre')
+    order = request.args.get('order', 'asc')
 
-    where = "WHERE a.activo = ?"
-    params = [activo]
+    where_clauses = []
+    params = []
+
+    if activo is not None and str(activo) != '':
+        where_clauses.append("a.activo = ?")
+        params.append(activo)
+
     if categoria_id:
-        where = "WHERE a.categoria_id = ? AND a.activo = ?"
-        params = [categoria_id, activo]
+        where_clauses.append("a.categoria_id = ?")
+        params.append(categoria_id)
 
-    query = f"""
-        SELECT a.id, a.codigo_interno, a.codigo_softland, a.nombre, a.descripcion,
-               a.unidad_medida, a.activo, a.categoria_id, a.subcategoria_id,
-               c.nombre as categoria_nombre, s.nombre as subcategoria_nombre
+    if rubro:
+        where_clauses.append("(a.rubro = ? OR c.nombre = ?)")
+        params.extend([rubro, rubro])
+
+    if subrubro:
+        where_clauses.append("(a.subrubro = ? OR s.nombre = ?)")
+        params.extend([subrubro, subrubro])
+
+    if q and q.strip():
+        search_pattern = f"%{q.strip()}%"
+        where_clauses.append("(a.codigo_interno LIKE ? OR a.codigo_softland LIKE ? OR a.nombre LIKE ? OR a.descripcion LIKE ? OR a.rubro LIKE ? OR a.subrubro LIKE ? OR c.nombre LIKE ? OR s.nombre LIKE ?)")
+        params.extend([search_pattern] * 8)
+
+    where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
+
+    sort_field_map = {
+        'codigo_interno': 'a.codigo_interno',
+        'codigo_softland': 'a.codigo_softland',
+        'nombre': 'a.nombre',
+        'rubro': 'COALESCE(a.rubro, c.nombre)'
+    }
+    sort_col = sort_field_map.get(sort, 'a.nombre')
+    order_dir = 'DESC' if str(order).lower() == 'desc' else 'ASC'
+    order_sql = f"ORDER BY {sort_col} {order_dir}"
+
+    is_paginated = ('page' in request.args) or ('per_page' in request.args)
+
+    if is_paginated:
+        try:
+            page_num = max(1, request.args.get('page', 1, type=int))
+        except (ValueError, TypeError):
+            page_num = 1
+
+        try:
+            per_page_num = max(1, min(500, request.args.get('per_page', 50, type=int)))
+        except (ValueError, TypeError):
+            per_page_num = 50
+
+        offset = (page_num - 1) * per_page_num
+
+        count_sql = f"""
+            SELECT COUNT(*)
+            FROM articulos a
+            LEFT JOIN categorias c ON a.categoria_id = c.id
+            LEFT JOIN subcategorias s ON a.subcategoria_id = s.id
+            {where_sql}
+        """
+        cursor.execute(count_sql, params)
+        total = cursor.fetchone()[0]
+
+        query_sql = f"""
+            SELECT a.id, a.codigo_interno, a.codigo_softland, a.nombre, a.descripcion,
+                   a.unidad_medida, a.activo, a.categoria_id, a.subcategoria_id,
+                   COALESCE(a.rubro, c.nombre) as rubro,
+                   COALESCE(a.subrubro, s.nombre) as subrubro,
+                   c.nombre as categoria_nombre, s.nombre as subcategoria_nombre
+            FROM articulos a
+            LEFT JOIN categorias c ON a.categoria_id = c.id
+            LEFT JOIN subcategorias s ON a.subcategoria_id = s.id
+            {where_sql}
+            {order_sql}
+            LIMIT ? OFFSET ?
+        """
+        cursor.execute(query_sql, (*params, per_page_num, offset))
+        articulos = [dict(row) for row in cursor.fetchall()]
+        conn.close()
+
+        pages = (total + per_page_num - 1) // per_page_num if total > 0 else 0
+        return jsonify({
+            'items': articulos,
+            'total': total,
+            'page': page_num,
+            'per_page': per_page_num,
+            'pages': pages
+        }), 200
+    else:
+        query_sql = f"""
+            SELECT a.id, a.codigo_interno, a.codigo_softland, a.nombre, a.descripcion,
+                   a.unidad_medida, a.activo, a.categoria_id, a.subcategoria_id,
+                   COALESCE(a.rubro, c.nombre) as rubro,
+                   COALESCE(a.subrubro, s.nombre) as subrubro,
+                   c.nombre as categoria_nombre, s.nombre as subcategoria_nombre
+            FROM articulos a
+            LEFT JOIN categorias c ON a.categoria_id = c.id
+            LEFT JOIN subcategorias s ON a.subcategoria_id = s.id
+            {where_sql}
+            {order_sql}
+        """
+        cursor.execute(query_sql, params)
+        articulos = [dict(row) for row in cursor.fetchall()]
+        conn.close()
+        return jsonify(articulos), 200
+
+@articulos_bp.route('/rubros', methods=['GET'])
+@login_required
+def get_rubros():
+    """Obtener lista de rubros y subrubros únicos"""
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT DISTINCT
+               COALESCE(a.rubro, c.nombre) as rubro,
+               COALESCE(a.subrubro, s.nombre) as subrubro
         FROM articulos a
         LEFT JOIN categorias c ON a.categoria_id = c.id
         LEFT JOIN subcategorias s ON a.subcategoria_id = s.id
-        {where}
-        ORDER BY a.nombre
-    """
-
-    if page:
-        cursor.execute(f"SELECT COUNT(*) FROM articulos a {where}", params)
-        total = cursor.fetchone()[0]
-        cursor.execute(query + " LIMIT ? OFFSET ?", (*params, per_page, (page - 1) * per_page))
-        articulos = [dict(row) for row in cursor.fetchall()]
-        conn.close()
-        return jsonify({'items': articulos, 'total': total, 'page': page, 'per_page': per_page}), 200
-
-    cursor.execute(query, params)
-    articulos = [dict(row) for row in cursor.fetchall()]
+        WHERE COALESCE(a.rubro, c.nombre) IS NOT NULL AND COALESCE(a.rubro, c.nombre) != ''
+        ORDER BY rubro, subrubro
+    """)
+    rows = cursor.fetchall()
     conn.close()
 
-    return jsonify(articulos), 200
+    rubros_dict = {}
+    for row in rows:
+        r = row['rubro']
+        s = row['subrubro']
+        if r not in rubros_dict:
+            rubros_dict[r] = []
+        if s and s not in rubros_dict[r]:
+            rubros_dict[r].append(s)
+
+    result = [{'rubro': r, 'subrubros': subrubros} for r, subrubros in rubros_dict.items()]
+    return jsonify(result), 200
 
 @articulos_bp.route('/<int:id>', methods=['GET'])
 @login_required

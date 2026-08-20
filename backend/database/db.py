@@ -66,6 +66,8 @@ def init_database():
     _ensure_column(cursor, 'categorias', 'prefijo', 'TEXT')
     _ensure_column(cursor, 'articulos', 'subcategoria_id', 'INTEGER REFERENCES subcategorias(id)')
     _ensure_column(cursor, 'articulos', 'codigo_softland', 'TEXT')
+    _ensure_column(cursor, 'articulos', 'rubro', 'TEXT')
+    _ensure_column(cursor, 'articulos', 'subrubro', 'TEXT')
     _ensure_column(cursor, 'planificaciones', 'producto_id', 'INTEGER REFERENCES productos(id)')
     _ensure_column(cursor, 'planificaciones', 'cantidad_unidades', 'REAL DEFAULT 1')
     conn.commit()
@@ -94,7 +96,7 @@ def init_database():
     conn.close()
 
     motor = 'PostgreSQL' if IS_POSTGRES else f'SQLite ({get_db_path()})'
-    print(f"✅ Base de datos totalmente inicializada en: {motor}")
+    print(f"[OK] Base de datos totalmente inicializada en: {motor}")
     print("   Usuario admin creado: admin / admin123")
     return motor
 
