@@ -96,14 +96,6 @@ def create_app():
 # Exponer 'app' a nivel de módulo para gunicorn (Render)
 app = create_app()
 
-# Inicializar DB al primer arranque
-with app.app_context():
-    try:
-        from database.db import init_database
-        init_database()
-    except Exception as e:
-        print(f'DB ya inicializada o error: {e}')
-
 if __name__ == '__main__':
     app.run(host='0.0.0.0', port=int(os.getenv('PORT', 3000)), debug=os.getenv('FLASK_ENV') != 'production')
 

@@ -391,10 +391,14 @@ def update_articulo(id):
 @login_required
 def get_categorias():
     """Obtener todas las categorías"""
+    from database.db import _column_exists
     conn = get_db()
     cursor = conn.cursor()
 
-    cursor.execute("SELECT id, nombre, descripcion, prefijo, activo FROM categorias WHERE activo = 1 ORDER BY nombre")
+    has_prefijo = _column_exists(cursor, 'categorias', 'prefijo')
+    prefijo_expr = "prefijo" if has_prefijo else "NULL as prefijo"
+
+    cursor.execute(f"SELECT id, nombre, descripcion, {prefijo_expr}, activo FROM categorias WHERE activo = 1 ORDER BY nombre")
     categorias = [dict(row) for row in cursor.fetchall()]
     conn.close()
 
