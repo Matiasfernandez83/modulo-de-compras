@@ -154,6 +154,9 @@ function renderCompetenciasTable() {
                         <td>${formatDate(c.fecha_creacion)}</td>
                         <td>
                             <button class="btn btn-sm btn-secondary" onclick="window.competenciaModule.viewCompetencia(${c.id})">Ver Detalle</button>
+                            ${c.estado === 'confirmada' ? `
+                                <button class="btn btn-sm btn-success" onclick="window.competenciaModule.generarOrdenCompra(${c.id})">🛒 Generar OC</button>
+                            ` : ''}
                             <button class="btn btn-sm btn-primary" onclick="window.competenciaModule.exportCompetencia(${c.id})">Exportar</button>
                         </td>
                     </tr>
@@ -747,8 +750,21 @@ async function exportCompetencia(id) {
     }
 }
 
-function generarOrdenCompra(id) {
-    alert('Funcionalidad de generar orden de compra en desarrollo');
+async function generarOrdenCompra(id) {
+    if (!confirm('¿Desea generar automáticamente las Órdenes de Compra para los proveedores adjudicados en esta competencia?')) {
+        return;
+    }
+    try {
+        const result = await CompetenciaAPI.generarOC(id);
+        alert(result.message || 'Órdenes de Compra generadas con éxito.');
+        closeDetailModal();
+        if (window.location) {
+            window.location.hash = '#ordenes-compra';
+        }
+    } catch (error) {
+        console.error('Error generando OC desde competencia:', error);
+        alert('Error al generar Órdenes de Compra: ' + (error.message || 'Asegúrese de que la competencia esté en estado CONFIRMADA y posea insumos adjudicados a proveedores.'));
+    }
 }
 
 // Funciones auxiliares

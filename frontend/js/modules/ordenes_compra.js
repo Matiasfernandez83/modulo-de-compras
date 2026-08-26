@@ -148,6 +148,12 @@ function renderOrdenesTable() {
                         <td>${formatCurrency(o.total)}</td>
                         <td>
                             <button class="btn btn-sm btn-secondary" onclick="window.ordenesCompraModule.viewOrden(${o.id})">Ver Detalle</button>
+                            ${o.estado === 'abierta' ? `
+                                <button class="btn btn-sm btn-success" onclick="window.ordenesCompraModule.cambiarEstado(${o.id}, 'confirmada')">Confirmar</button>
+                            ` : ''}
+                            ${o.estado === 'confirmada' ? `
+                                <button class="btn btn-sm btn-success" onclick="window.ordenesCompraModule.cambiarEstado(${o.id}, 'cerrada')">Recibir</button>
+                            ` : ''}
                             <button class="btn btn-sm btn-primary" onclick="window.ordenesCompraModule.exportOrden(${o.id})">Exportar</button>
                         </td>
                     </tr>
@@ -432,10 +438,22 @@ async function viewOrden(id) {
         `;
         
         document.getElementById('orden-detail-content').innerHTML = content;
-        document.getElementById('orden-detail-modal').style.display = 'flex';
         
-        // Configurar botón de exportar
-        document.getElementById('export-orden-btn').onclick = () => exportOrden(id);
+        let footerBtns = '';
+        if (orden.estado === 'abierta') {
+            footerBtns += `<button class="btn btn-success" onclick="window.ordenesCompraModule.cambiarEstado(${orden.id}, 'confirmada')">✔ Confirmar Orden</button>`;
+            footerBtns += `<button class="btn btn-danger" onclick="window.ordenesCompraModule.cambiarEstado(${orden.id}, 'cancelada')">❌ Cancelar</button>`;
+        } else if (orden.estado === 'confirmada') {
+            footerBtns += `<button class="btn btn-success" onclick="window.ordenesCompraModule.generarRecepcion(${orden.id})">📦 Generar Parte de Recepción</button>`;
+            footerBtns += `<button class="btn btn-danger" onclick="window.ordenesCompraModule.cambiarEstado(${orden.id}, 'cancelada')">❌ Cancelar</button>`;
+        }
+        footerBtns += `<button class="btn btn-secondary" onclick="window.ordenesCompraModule.closeDetailModal()">Cerrar</button>`;
+        footerBtns += `<button class="btn btn-primary" onclick="window.ordenesCompraModule.exportOrden(${orden.id})">Exportar a Excel</button>`;
+        
+        const footerElem = document.querySelector('#orden-detail-modal .modal-footer');
+        if (footerElem) footerElem.innerHTML = footerBtns;
+        
+        document.getElementById('orden-detail-modal').style.display = 'flex';
     } catch (error) {
         console.error('Error loading orden:', error);
         alert('Error al cargar orden de compra');
@@ -511,6 +529,36 @@ async function exportOrden(id) {
     }
 }
 
+async function cambiarEstado(id, nuevoEstado) {
+    if (!confirm(`¿Estás seguro de cambiar el estado de la orden de compra a ${nuevoEstado.toUpperCase()}?`)) {
+        return;
+    }
+    try {
+        await OrdenesCompraAPI.updateEstado(id, nuevoEstado);
+        alert(`Estado de la orden actualizado a ${nuevoEstado.toUpperCase()}`);
+        closeDetailModal();
+        await loadOrdenes();
+    } catch (error) {
+        console.error('Error al cambiar estado:', error);
+        alert('Error al cambiar estado: ' + (error.message || 'Error del servidor'));
+    }
+}
+
+async function generarRecepcion(id) {
+    if (!confirm('¿Desea generar el Parte de Recepción para esta Orden de Compra?')) {
+        return;
+    }
+    try {
+        const result = await OrdenesCompraAPI.recepcionar(id);
+        alert(result.message || 'Parte de Recepción generado con éxito.');
+        closeDetailModal();
+        await loadOrdenes();
+    } catch (error) {
+        console.error('Error al recepcionar OC:', error);
+        alert('Error al generar Parte de Recepción: ' + (error.message || 'Error del servidor'));
+    }
+}
+
 // Funciones auxiliares
 function formatDate(dateString) {
     if (!dateString) return '-';
@@ -525,9 +573,10 @@ function formatCurrency(amount) {
 
 function getEstadoClass(estado) {
     const classes = {
-        'abierta': 'primary',
-        'parcial': 'warning',
-        'completa': 'success',
+        'abierta': 'info',
+        'confirmada': 'warning',
+        'cerrada': 'success',
+        'recibida': 'success',
         'cancelada': 'danger'
     };
     return classes[estado] || 'secondary';
@@ -542,7 +591,9 @@ window.ordenesCompraModule = {
     removeItem,
     viewOrden,
     closeDetailModal,
-    exportOrden
+    exportOrden,
+    cambiarEstado,
+    generarRecepcion
 };
 
 

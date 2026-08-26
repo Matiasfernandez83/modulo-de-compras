@@ -313,3 +313,137 @@ def confirmar_competencia(id):
     )
     
     return jsonify({'message': 'Competencia confirmada exitosamente'}), 200
+
+
+@competencia_bp.route('/<int:id>/generar-oc', methods=['POST'])
+@require_permission('ordenes_compra', 'crear')
+def generar_oc_competencia(id):
+    """Generar órdenes de compra automáticas a partir de los mejores precios seleccionados en una competencia confirmada"""
+    current_user_id = get_current_user_id()
+    conn = get_db()
+    cursor = conn.cursor()
+
+    cursor.execute("SELECT id, nombre, estado, deposito_entrega_id FROM competencias WHERE id = ?", (id,))
+    comp = cursor.fetchone()
+    if not comp:
+        conn.close()
+        return jsonify({'error': 'Competencia no encontrada'}), 404
+
+    if comp['estado'] != 'confirmada':
+        conn.close()
+        return jsonify({'error': 'La competencia debe estar en estado CONFIRMADA para generar las Órdenes de Compra'}), 400
+
+    # Obtener ítems que tienen proveedor seleccionado
+    cursor.execute("""
+        SELECT ci.articulo_id, ci.cantidad_necesaria, ci.compra_sugerida,
+               ci.proveedor_seleccionado_id, ci.precio_seleccionado,
+               a.codigo_interno, a.nombre as articulo_nombre
+        FROM competencia_items ci
+        JOIN articulos a ON ci.articulo_id = a.id
+        WHERE ci.competencia_id = ? AND ci.proveedor_seleccionado_id IS NOT NULL
+    """, (id,))
+    items = cursor.fetchall()
+
+    if not items:
+        conn.close()
+        return jsonify({'error': 'No hay insumos con proveedor adjudicado/seleccionado en esta competencia'}), 400
+
+    # Agrupar por proveedor seleccionado
+    por_proveedor = {}
+    for item in items:
+        pid = item['proveedor_seleccionado_id']
+        por_proveedor.setdefault(pid, []).append(item)
+
+    from datetime import date
+    today_str = date.today().isoformat()
+    ordenes_creadas = []
+
+    for prov_id, prov_items in por_proveedor.items():
+        # Calcular totales
+        subtotal = 0.0
+        for item in prov_items:
+            cant = float(item['compra_sugerida'] if item['compra_sugerida'] is not None else item['cantidad_necesaria'] or 0)
+            precio = float(item['precio_seleccionado'] or 0)
+            subtotal += cant * precio
+
+        iva = subtotal * 0.21
+        total = subtotal + iva
+
+        # Generar número de OC
+        cursor.execute("SELECT COUNT(*) as c FROM comprobantes WHERE tipo = 'orden_compra'")
+        count = cursor.fetchone()['c'] + 1
+        numero_oc = f'OC-{count:04d}'
+
+        cursor.execute("""
+            INSERT INTO comprobantes
+            (tipo, numero, fecha_emision, proveedor_id, deposito_id, competencia_id,
+             subtotal, iva, total, estado, usuario_creacion_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            'orden_compra',
+            numero_oc,
+            today_str,
+            prov_id,
+            comp['deposito_entrega_id'],
+            id,
+            subtotal,
+            iva,
+            total,
+            'abierta',
+            current_user_id
+        ))
+        oc_id = cursor.lastrowid
+
+        for item in prov_items:
+            cant = float(item['compra_sugerida'] if item['compra_sugerida'] is not None else item['cantidad_necesaria'] or 0)
+            precio = float(item['precio_seleccionado'] or 0)
+            cursor.execute("""
+                INSERT INTO comprobante_items
+                (comprobante_id, articulo_id, cantidad, precio_unitario, subtotal)
+                VALUES (?, ?, ?, ?, ?)
+            """, (oc_id, item['articulo_id'], cant, precio, cant * precio))
+
+        cursor.execute("SELECT nombre FROM proveedores WHERE id = ?", (prov_id,))
+        prov_row = cursor.fetchone()
+        prov_nombre = prov_row['nombre'] if prov_row else 'Proveedor'
+
+        ordenes_creadas.append({
+            'id': oc_id,
+            'numero': numero_oc,
+            'proveedor_id': prov_id,
+            'proveedor_nombre': prov_nombre,
+            'total': total
+        })
+
+    cursor.execute("SELECT id FROM usuarios WHERE activo = 1")
+    todos_usuarios = [row['id'] for row in cursor.fetchall()]
+
+    conn.commit()
+    conn.close()
+
+    for oc in ordenes_creadas:
+        registrar_auditoria(
+            usuario_id=current_user_id,
+            tabla='comprobantes',
+            registro_id=oc['id'],
+            accion='crear',
+            datos_nuevos={
+                'numero': oc['numero'],
+                'proveedor_nombre': oc['proveedor_nombre'],
+                'origen': f'Competencia #{id}',
+                'total': oc['total']
+            }
+        )
+        for uid in todos_usuarios:
+            crear_notificacion(
+                usuario_id=uid,
+                tipo='info',
+                titulo=f'OC Generada Automáticamente: {oc["numero"]}',
+                mensaje=f'Se generó automáticamente la orden {oc["numero"]} para {oc["proveedor_nombre"]} desde la Comparativa {comp["nombre"]}.'
+            )
+
+    return jsonify({
+        'message': f'Se generaron exitosamente {len(ordenes_creadas)} Orden(es) de Compra',
+        'ordenes_creadas': ordenes_creadas
+    }), 201
+

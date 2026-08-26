@@ -451,22 +451,34 @@ async function verNecesidades(planId) {
             </div>
         </div>
 
-        <!-- Modal agregar artículo suelto -->
+        <!-- Modal agregar artículo o cargar por categoría -->
         <div id="items-modal" class="modal-overlay" style="display: none;">
             <div class="modal">
                 <div class="modal-header">
-                    <h3 class="modal-title">Agregar Artículo a Planificación</h3>
+                    <h3 class="modal-title">Agregar Artículos a Planificación</h3>
                     <button class="modal-close" onclick="window.planificacionModule.closeItemsModal()">&times;</button>
                 </div>
                 <div class="modal-body">
                     <form id="items-form">
                         <div class="form-group">
-                            <label for="articulo_id">Artículo *</label>
+                            <label for="filtro_categoria_id">Filtrar por Categoría / Rubro</label>
+                            <select id="filtro_categoria_id" onchange="window.planificacionModule.filtrarArticulosPorCategoria(this.value)">
+                                <option value="">Todas las categorías...</option>
+                            </select>
+                        </div>
+                        <div style="margin-bottom: 15px;">
+                            <button type="button" class="btn btn-secondary btn-sm" style="width: 100%; background: #007bff; color: white;" onclick="window.planificacionModule.cargarInsumosPorCategoria()">
+                                ⚡ Cargar TODOS los artículos de esta categoría
+                            </button>
+                        </div>
+                        <hr>
+                        <div class="form-group">
+                            <label for="articulo_id">Artículo Individual *</label>
                             <select id="articulo_id" name="articulo_id" required><option value="">Seleccione...</option></select>
                         </div>
                         <div class="form-group">
                             <label for="cantidad_estimada">Cantidad *</label>
-                            <input type="number" id="cantidad_estimada" min="0.01" step="0.01" required>
+                            <input type="number" id="cantidad_estimada" min="0.01" step="0.01" value="1" required>
                         </div>
                     </form>
                 </div>
@@ -543,17 +555,87 @@ function showCreateModal() {
 }
 function closeModal() { document.getElementById('planificacion-modal').style.display = 'none'; }
 
-function showItemsModal() {
+async function showItemsModal() {
+    if (!articulos.length) await loadArticulos();
+    
+    const catSelect = document.getElementById('filtro_categoria_id');
+    if (catSelect) {
+        catSelect.innerHTML = '<option value="">Todas las categorías...</option>';
+        try {
+            const rubros = await API.get('/articulos/rubros');
+            rubros.forEach(r => {
+                if (r.id) {
+                    const opt = document.createElement('option');
+                    opt.value = r.id;
+                    opt.textContent = r.nombre;
+                    catSelect.appendChild(opt);
+                }
+            });
+        } catch (e) {
+            console.error('Error cargando rubros:', e);
+        }
+    }
+    
+    filtrarArticulosPorCategoria('');
+    document.getElementById('items-form').reset();
+    document.getElementById('items-modal').style.display = 'flex';
+}
+
+function filtrarArticulosPorCategoria(catId) {
     const select = document.getElementById('articulo_id');
+    if (!select) return;
     select.innerHTML = '<option value="">Seleccione...</option>';
-    articulos.forEach(art => {
+    
+    const filtrados = catId 
+        ? articulos.filter(a => String(a.categoria_id) === String(catId))
+        : articulos;
+        
+    filtrados.forEach(art => {
         const opt = document.createElement('option');
         opt.value = art.id;
         opt.textContent = `${art.codigo_interno} — ${art.nombre || art.descripcion}`;
         select.appendChild(opt);
     });
-    document.getElementById('items-form').reset();
-    document.getElementById('items-modal').style.display = 'flex';
+}
+
+async function cargarInsumosPorCategoria() {
+    if (!currentPlanId) { alert('No hay planificación seleccionada'); return; }
+    const catId = document.getElementById('filtro_categoria_id').value;
+    if (!catId) {
+        alert('Por favor seleccioná una categoría para cargar todos sus artículos.');
+        return;
+    }
+    
+    const catSelect = document.getElementById('filtro_categoria_id');
+    const catNombre = catSelect.options[catSelect.selectedIndex].text;
+    
+    if (!confirm(`¿Estás seguro de cargar TODOS los artículos de la categoría "${catNombre}" a esta planificación?`)) {
+        return;
+    }
+    
+    try {
+        const itemsCat = await API.get(`/planificacion/articulos-por-categoria/${catId}`);
+        if (!itemsCat.length) {
+            alert(`No hay artículos activos en la categoría "${catNombre}".`);
+            return;
+        }
+        
+        let insertados = 0;
+        for (const art of itemsCat) {
+            await API.post(`/planificacion/${currentPlanId}/items`, {
+                articulo_id: art.id,
+                cantidad_estimada: 1
+            });
+            insertados++;
+        }
+        
+        closeItemsModal();
+        alert(`✅ Se agregaron exitosamente ${insertados} artículos de la categoría "${catNombre}".`);
+        await verNecesidades(currentPlanId);
+    } catch (e) {
+        console.error('Error cargando artículos por categoría:', e);
+        alert('Error al cargar artículos por categoría: ' + e.message);
+    }
 }
 function closeItemsModal() { document.getElementById('items-modal').style.display = 'none'; }
 
@@ -667,4 +749,5 @@ window.planificacionModule = {
     showCategoriasModal, toggleTodasCategorias, generarComparativa,
     showProductoModal, saveProducto,
     showAddMaterial, addMaterial, quitarMaterial, importarReceta,
+    filtrarArticulosPorCategoria, cargarInsumosPorCategoria
 };

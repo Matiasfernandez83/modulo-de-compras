@@ -64,6 +64,25 @@ def get_planificacion_detail(plan_id):
     plan_dict['total_items'] = len(items)
     return jsonify(plan_dict), 200
 
+
+@planificacion_bp.route('/articulos-por-categoria/<int:categoria_id>', methods=['GET'])
+@login_required
+def get_articulos_por_categoria(categoria_id):
+    """Obtener todos los artículos pertenecientes a una categoría/rubro para carga masiva en MRP"""
+    conn = get_db()
+    cursor = conn.cursor()
+    cursor.execute("""
+        SELECT a.id, a.codigo_interno, a.nombre, a.unidad_medida, c.nombre as categoria
+        FROM articulos a
+        LEFT JOIN categorias c ON a.categoria_id = c.id
+        WHERE a.activo = 1 AND a.categoria_id = ?
+        ORDER BY a.nombre
+    """, (categoria_id,))
+    articulos = [dict(row) for row in cursor.fetchall()]
+    conn.close()
+    return jsonify(articulos), 200
+
+
 @planificacion_bp.route('', methods=['POST'])
 @login_required
 def create_planificacion():

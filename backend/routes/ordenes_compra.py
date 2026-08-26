@@ -177,3 +177,159 @@ def create_orden_compra():
         )
     
     return jsonify({'id': oc_id, 'message': 'Orden de compra creada exitosamente'}), 201
+
+
+@ordenes_compra_bp.route('/<int:id>/estado', methods=['PUT', 'PATCH'])
+@login_required
+def update_estado_orden_compra(id):
+    """Cambiar el estado de una orden de compra (ej: abierta -> confirmada -> cerrada / cancelada)"""
+    data = request.get_json() or {}
+    nuevo_estado = data.get('estado')
+    
+    estados_validos = ('abierta', 'confirmada', 'cerrada', 'cancelada')
+    if not nuevo_estado or nuevo_estado not in estados_validos:
+        return jsonify({'error': f'Estado inválido. Estados permitidos: {", ".join(estados_validos)}'}), 400
+    
+    conn = get_db()
+    cursor = conn.cursor()
+    
+    cursor.execute("SELECT id, numero, estado, proveedor_id FROM comprobantes WHERE id = ? AND tipo = 'orden_compra'", (id,))
+    orden = cursor.fetchone()
+    if not orden:
+        conn.close()
+        return jsonify({'error': 'Orden de compra no encontrada'}), 404
+    
+    estado_anterior = orden['estado']
+    cursor.execute("UPDATE comprobantes SET estado = ? WHERE id = ?", (nuevo_estado, id))
+    
+    current_user_id = get_current_user_id()
+    cursor.execute("SELECT id FROM usuarios WHERE activo = 1")
+    todos_usuarios = [row['id'] for row in cursor.fetchall()]
+    
+    conn.commit()
+    conn.close()
+    
+    registrar_auditoria(
+        usuario_id=current_user_id,
+        tabla='comprobantes',
+        registro_id=id,
+        accion='actualizar_estado',
+        datos_anteriores={'estado': estado_anterior},
+        datos_nuevos={'estado': nuevo_estado}
+    )
+    
+    for uid in todos_usuarios:
+        crear_notificacion(
+            usuario_id=uid,
+            tipo='info',
+            titulo=f'Orden {orden["numero"]}: Estado {nuevo_estado.upper()}',
+            mensaje=f'La orden de compra {orden["numero"]} cambió de estado {estado_anterior} a {nuevo_estado}.'
+        )
+    
+    return jsonify({
+        'id': id,
+        'estado_anterior': estado_anterior,
+        'estado_nuevo': nuevo_estado,
+        'message': f'Estado actualizado a {nuevo_estado}'
+    }), 200
+
+
+@ordenes_compra_bp.route('/<int:id>/recepcionar', methods=['POST'])
+@login_required
+def recepcionar_orden_compra(id):
+    """Generar automáticamente el Parte de Recepción a partir de una Orden de Compra"""
+    current_user_id = get_current_user_id()
+    conn = get_db()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        SELECT c.*, p.nombre as proveedor_nombre
+        FROM comprobantes c
+        JOIN proveedores p ON c.proveedor_id = p.id
+        WHERE c.id = ? AND c.tipo = 'orden_compra'
+    """, (id,))
+    orden = cursor.fetchone()
+    if not orden:
+        conn.close()
+        return jsonify({'error': 'Orden de compra no encontrada'}), 404
+
+    # Generar número de recepción
+    cursor.execute("SELECT COUNT(*) as c FROM comprobantes WHERE tipo = 'parte_recepcion'")
+    count = cursor.fetchone()['c'] + 1
+    numero_rec = f'REC-{count:04d}'
+
+    from datetime import date
+    today_str = date.today().isoformat()
+
+    cursor.execute("""
+        INSERT INTO comprobantes
+        (tipo, numero, fecha_emision, proveedor_id, deposito_id, competencia_id,
+         subtotal, iva, total, estado, usuario_creacion_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    """, (
+        'parte_recepcion',
+        numero_rec,
+        today_str,
+        orden['proveedor_id'],
+        orden['deposito_id'],
+        orden['competencia_id'],
+        orden['subtotal'],
+        orden['iva'],
+        orden['total'],
+        'cerrada',
+        current_user_id
+    ))
+    rec_id = cursor.lastrowid
+
+    # Copiar items
+    cursor.execute("SELECT * FROM comprobante_items WHERE comprobante_id = ?", (id,))
+    items = cursor.fetchall()
+    for item in items:
+        cursor.execute("""
+            INSERT INTO comprobante_items
+            (comprobante_id, articulo_id, cantidad, precio_unitario, subtotal)
+            VALUES (?, ?, ?, ?, ?)
+        """, (rec_id, item['articulo_id'], item['cantidad'], item['precio_unitario'], item['subtotal']))
+
+    # Vincular en comprobantes_relaciones
+    cursor.execute("""
+        INSERT INTO comprobantes_relaciones (comprobante_origen_id, comprobante_destino_id, tipo_relacion)
+        VALUES (?, ?, 'se_origina_de')
+    """, (id, rec_id))
+
+    # Cambiar estado de OC a cerrada
+    cursor.execute("UPDATE comprobantes SET estado = 'cerrada' WHERE id = ?", (id,))
+
+    cursor.execute("SELECT id FROM usuarios WHERE activo = 1")
+    todos_usuarios = [row['id'] for row in cursor.fetchall()]
+
+    conn.commit()
+    conn.close()
+
+    registrar_auditoria(
+        usuario_id=current_user_id,
+        tabla='comprobantes',
+        registro_id=rec_id,
+        accion='crear',
+        datos_nuevos={
+            'numero': numero_rec,
+            'origen_oc': orden['numero'],
+            'proveedor': orden['proveedor_nombre']
+        }
+    )
+
+    for uid in todos_usuarios:
+        crear_notificacion(
+            usuario_id=uid,
+            tipo='info',
+            titulo=f'Parte de Recepción Creado: {numero_rec}',
+            mensaje=f'Se generó la recepción {numero_rec} para la orden {orden["numero"]}.'
+        )
+
+    return jsonify({
+        'recepcion_id': rec_id,
+        'numero': numero_rec,
+        'message': f'Parte de Recepción {numero_rec} generado y Orden de Compra cerrada.'
+    }), 201
+
+

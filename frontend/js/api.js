@@ -160,13 +160,16 @@ export const CompetenciaAPI = {
     create: (data) => API.post('/competencia', data),
     confirmar: (id) => API.put(`/competencia/${id}/confirmar`, {}),
     getMatriz: (id) => API.get(`/competencia/${id}/matriz`),
-    saveMatriz: (id, data) => API.put(`/competencia/${id}/matriz`, data)
+    saveMatriz: (id, data) => API.put(`/competencia/${id}/matriz`, data),
+    generarOC: (id) => API.post(`/competencia/${id}/generar-oc`, {})
 };
 
 export const OrdenesCompraAPI = {
     getAll: () => API.get('/ordenes-compra'),
     getById: (id) => API.get(`/ordenes-compra/${id}`),
-    create: (data) => API.post('/ordenes-compra', data)
+    create: (data) => API.post('/ordenes-compra', data),
+    updateEstado: (id, estado) => API.put(`/ordenes-compra/${id}/estado`, { estado }),
+    recepcionar: (id) => API.post(`/ordenes-compra/${id}/recepcionar`, {})
 };
 
 export const ProductosAPI = {
