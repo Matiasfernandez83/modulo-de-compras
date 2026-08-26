@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS categorias (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     nombre TEXT NOT NULL,
     descripcion TEXT,
+    prefijo TEXT,
     activo BOOLEAN DEFAULT 1
 );
 

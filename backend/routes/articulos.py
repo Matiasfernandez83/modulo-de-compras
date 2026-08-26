@@ -56,8 +56,17 @@ def _generar_codigo(cursor, categoria_id, subcategoria_id):
 @login_required
 def get_articulos():
     """Obtener artículos con soporte de paginación, filtros y ordenamiento"""
+    from database.db import _column_exists
     conn = get_db()
     cursor = conn.cursor()
+
+    has_rubro_col = _column_exists(cursor, 'articulos', 'rubro')
+    has_subrubro_col = _column_exists(cursor, 'articulos', 'subrubro')
+    has_softland_col = _column_exists(cursor, 'articulos', 'codigo_softland')
+
+    col_rubro_expr = "COALESCE(a.rubro, c.nombre)" if has_rubro_col else "c.nombre"
+    col_subrubro_expr = "COALESCE(a.subrubro, s.nombre)" if has_subrubro_col else "s.nombre"
+    col_softland_expr = "a.codigo_softland" if has_softland_col else "NULL"
 
     q = request.args.get('q')
     rubro = request.args.get('rubro')
@@ -79,31 +88,57 @@ def get_articulos():
         params.append(categoria_id)
 
     if rubro:
-        where_clauses.append("(a.rubro = ? OR c.nombre = ?)")
-        params.extend([rubro, rubro])
+        if has_rubro_col:
+            where_clauses.append("(a.rubro = ? OR c.nombre = ?)")
+            params.extend([rubro, rubro])
+        else:
+            where_clauses.append("c.nombre = ?")
+            params.append(rubro)
 
     if subrubro:
-        where_clauses.append("(a.subrubro = ? OR s.nombre = ?)")
-        params.extend([subrubro, subrubro])
+        if has_subrubro_col:
+            where_clauses.append("(a.subrubro = ? OR s.nombre = ?)")
+            params.extend([subrubro, subrubro])
+        else:
+            where_clauses.append("s.nombre = ?")
+            params.append(subrubro)
 
     if q and q.strip():
         search_pattern = f"%{q.strip()}%"
-        where_clauses.append("(a.codigo_interno LIKE ? OR a.codigo_softland LIKE ? OR a.nombre LIKE ? OR a.descripcion LIKE ? OR a.rubro LIKE ? OR a.subrubro LIKE ? OR c.nombre LIKE ? OR s.nombre LIKE ?)")
-        params.extend([search_pattern] * 8)
+        sub_clauses = ["a.codigo_interno LIKE ?", "a.nombre LIKE ?", "a.descripcion LIKE ?", "c.nombre LIKE ?", "s.nombre LIKE ?"]
+        params.extend([search_pattern] * 5)
+        if has_softland_col:
+            sub_clauses.append("a.codigo_softland LIKE ?")
+            params.append(search_pattern)
+        if has_rubro_col:
+            sub_clauses.append("a.rubro LIKE ?")
+            params.append(search_pattern)
+        if has_subrubro_col:
+            sub_clauses.append("a.subrubro LIKE ?")
+            params.append(search_pattern)
+        where_clauses.append("(" + " OR ".join(sub_clauses) + ")")
 
     where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
 
     sort_field_map = {
         'codigo_interno': 'a.codigo_interno',
-        'codigo_softland': 'a.codigo_softland',
+        'codigo_softland': f'{col_softland_expr}',
         'nombre': 'a.nombre',
-        'rubro': 'COALESCE(a.rubro, c.nombre)'
+        'rubro': f'{col_rubro_expr}'
     }
     sort_col = sort_field_map.get(sort, 'a.nombre')
     order_dir = 'DESC' if str(order).lower() == 'desc' else 'ASC'
     order_sql = f"ORDER BY {sort_col} {order_dir}"
 
     is_paginated = ('page' in request.args) or ('per_page' in request.args)
+
+    select_fields = f"""
+        a.id, a.codigo_interno, {col_softland_expr} as codigo_softland, a.nombre, a.descripcion,
+        a.unidad_medida, a.activo, a.categoria_id, a.subcategoria_id,
+        {col_rubro_expr} as rubro,
+        {col_subrubro_expr} as subrubro,
+        c.nombre as categoria_nombre, s.nombre as subcategoria_nombre
+    """
 
     if is_paginated:
         try:
@@ -129,11 +164,7 @@ def get_articulos():
         total = cursor.fetchone()[0]
 
         query_sql = f"""
-            SELECT a.id, a.codigo_interno, a.codigo_softland, a.nombre, a.descripcion,
-                   a.unidad_medida, a.activo, a.categoria_id, a.subcategoria_id,
-                   COALESCE(a.rubro, c.nombre) as rubro,
-                   COALESCE(a.subrubro, s.nombre) as subrubro,
-                   c.nombre as categoria_nombre, s.nombre as subcategoria_nombre
+            SELECT {select_fields}
             FROM articulos a
             LEFT JOIN categorias c ON a.categoria_id = c.id
             LEFT JOIN subcategorias s ON a.subcategoria_id = s.id
@@ -155,11 +186,7 @@ def get_articulos():
         }), 200
     else:
         query_sql = f"""
-            SELECT a.id, a.codigo_interno, a.codigo_softland, a.nombre, a.descripcion,
-                   a.unidad_medida, a.activo, a.categoria_id, a.subcategoria_id,
-                   COALESCE(a.rubro, c.nombre) as rubro,
-                   COALESCE(a.subrubro, s.nombre) as subrubro,
-                   c.nombre as categoria_nombre, s.nombre as subcategoria_nombre
+            SELECT {select_fields}
             FROM articulos a
             LEFT JOIN categorias c ON a.categoria_id = c.id
             LEFT JOIN subcategorias s ON a.subcategoria_id = s.id
@@ -175,16 +202,24 @@ def get_articulos():
 @login_required
 def get_rubros():
     """Obtener lista de rubros y subrubros únicos"""
+    from database.db import _column_exists
     conn = get_db()
     cursor = conn.cursor()
-    cursor.execute("""
+
+    has_rubro_col = _column_exists(cursor, 'articulos', 'rubro')
+    has_subrubro_col = _column_exists(cursor, 'articulos', 'subrubro')
+
+    col_rubro_expr = "COALESCE(a.rubro, c.nombre)" if has_rubro_col else "c.nombre"
+    col_subrubro_expr = "COALESCE(a.subrubro, s.nombre)" if has_subrubro_col else "s.nombre"
+
+    cursor.execute(f"""
         SELECT DISTINCT
-               COALESCE(a.rubro, c.nombre) as rubro,
-               COALESCE(a.subrubro, s.nombre) as subrubro
+               {col_rubro_expr} as rubro,
+               {col_subrubro_expr} as subrubro
         FROM articulos a
         LEFT JOIN categorias c ON a.categoria_id = c.id
         LEFT JOIN subcategorias s ON a.subcategoria_id = s.id
-        WHERE COALESCE(a.rubro, c.nombre) IS NOT NULL AND COALESCE(a.rubro, c.nombre) != ''
+        WHERE {col_rubro_expr} IS NOT NULL AND {col_rubro_expr} != ''
         ORDER BY rubro, subrubro
     """)
     rows = cursor.fetchall()

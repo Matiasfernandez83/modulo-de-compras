@@ -150,8 +150,9 @@ def export_competencia_to_excel(competencia_id, output_path):
     cursor.execute("""
         SELECT DISTINCT p.id, p.nombre
         FROM proveedores p
-        JOIN competencia_items ci ON ci.proveedor_id = p.id
-        WHERE ci.competencia_id = ?
+        JOIN competencia_proveedores cp ON cp.proveedor_id = p.id
+        WHERE cp.competencia_id = ?
+        ORDER BY p.nombre
     """, (competencia_id,))
     proveedores = cursor.fetchall()
     
@@ -160,9 +161,9 @@ def export_competencia_to_excel(competencia_id, output_path):
         SELECT ci.*, a.codigo_interno, a.nombre as articulo_nombre, p.nombre as proveedor_nombre
         FROM competencia_items ci
         JOIN articulos a ON ci.articulo_id = a.id
-        JOIN proveedores p ON ci.proveedor_id = p.id
+        LEFT JOIN proveedores p ON ci.proveedor_seleccionado_id = p.id
         WHERE ci.competencia_id = ?
-        ORDER BY a.nombre, p.nombre
+        ORDER BY a.nombre
     """, (competencia_id,))
     items = cursor.fetchall()
     conn.close()

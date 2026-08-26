@@ -20,7 +20,20 @@ def _sqlite_schema_to_pg(sql):
     return sql
 
 
+def _table_exists(cursor, tabla):
+    """Verifica si una tabla existe en la base de datos actual."""
+    if IS_POSTGRES:
+        cursor.execute("""
+            SELECT 1 FROM information_schema.tables
+            WHERE table_name = %s
+        """, (tabla,))
+        return cursor.fetchone() is not None
+    cursor.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (tabla,))
+    return cursor.fetchone() is not None
+
+
 def _column_exists(cursor, tabla, columna):
+    """Verifica si una columna existe en una tabla."""
     if IS_POSTGRES:
         cursor.execute("""
             SELECT 1 FROM information_schema.columns
@@ -53,51 +66,76 @@ def init_database():
     conn = get_db()
     cursor = conn.cursor()
 
-    schemas = ['schema.sql', 'permissions_schema.sql', 'audit_schema.sql', 'notifications_schema.sql']
-    for schema_name in schemas:
-        schema_path = db_dir / schema_name
-        if schema_path.exists():
-            print(f"Aplicando esquema: {schema_name}...")
-            _run_schema(cursor, schema_path.read_text(encoding='utf-8'))
-        else:
-            print(f"Advertencia: No se encontró el esquema {schema_name}")
+    # Verificar si la base de datos ya está creada (evita re-ejecutar DDL schemas en producción que requieran ser owner)
+    base_ya_creada = _table_exists(cursor, 'usuarios')
 
-    # Migraciones livianas sobre bases existentes (CREATE TABLE IF NOT EXISTS no altera tablas)
-    _ensure_column(cursor, 'categorias', 'prefijo', 'TEXT')
-    _ensure_column(cursor, 'articulos', 'subcategoria_id', 'INTEGER REFERENCES subcategorias(id)')
-    _ensure_column(cursor, 'articulos', 'codigo_softland', 'TEXT')
-    _ensure_column(cursor, 'articulos', 'rubro', 'TEXT')
-    _ensure_column(cursor, 'articulos', 'subrubro', 'TEXT')
-    _ensure_column(cursor, 'planificaciones', 'producto_id', 'INTEGER REFERENCES productos(id)')
-    _ensure_column(cursor, 'planificaciones', 'cantidad_unidades', 'REAL DEFAULT 1')
-    conn.commit()
+    if not base_ya_creada:
+        schemas = ['schema.sql', 'permissions_schema.sql', 'audit_schema.sql', 'notifications_schema.sql']
+        for schema_name in schemas:
+            schema_path = db_dir / schema_name
+            if schema_path.exists():
+                print(f"Aplicando esquema: {schema_name}...")
+                _run_schema(cursor, schema_path.read_text(encoding='utf-8'))
+            else:
+                print(f"Advertencia: No se encontró el esquema {schema_name}")
+    else:
+        print("Base de datos ya existente: omitiendo re-ejecución de schemas DDL.")
 
-    # Cargar catálogo inicial (migrado desde Softland) si la base está vacía
-    from database.seed_catalogo import seed_catalogo
-    sembrados = seed_catalogo(conn)
-    if sembrados:
-        print(f"   Catálogo inicial cargado: {sembrados} artículos")
+    # Migraciones livianas sobre bases existentes (envolver en try/except para tolerar entornos con permisos restringidos)
+    migraciones = [
+        ('categorias', 'prefijo', 'TEXT'),
+        ('articulos', 'subcategoria_id', 'INTEGER REFERENCES subcategorias(id)'),
+        ('articulos', 'codigo_softland', 'TEXT'),
+        ('articulos', 'rubro', 'TEXT'),
+        ('articulos', 'subrubro', 'TEXT'),
+        ('planificaciones', 'producto_id', 'INTEGER REFERENCES productos(id)'),
+        ('planificaciones', 'cantidad_unidades', 'REAL DEFAULT 1')
+    ]
+    for tabla, columna, definicion in migraciones:
+        try:
+            _ensure_column(cursor, tabla, columna, definicion)
+            conn.commit()
+        except Exception as e:
+            print(f"Nota: No se pudo agregar la columna {tabla}.{columna} ({e})")
+            conn.rollback()
 
-    # Cargar estructuras de producto (BOM de la batea) si no hay productos
-    from database.seed_bom import seed_bom
-    bom = seed_bom(conn)
-    if bom:
-        print(f"   Estructuras de producto cargadas: {bom} renglones de materiales")
+    # Cargar catálogo inicial si aplica
+    try:
+        from database.seed_catalogo import seed_catalogo
+        sembrados = seed_catalogo(conn)
+        if sembrados:
+            print(f"   Catálogo inicial cargado: {sembrados} artículos")
+    except Exception as e:
+        print(f"Nota al cargar catálogo inicial: {e}")
+        conn.rollback()
 
-    # Crear usuario admin por defecto
-    from werkzeug.security import generate_password_hash
-    admin_password = generate_password_hash('admin123')
-    cursor.execute("""
-        INSERT OR IGNORE INTO usuarios (username, email, password_hash, nombre_completo, rol)
-        VALUES (?, ?, ?, ?, ?)
-    """, ('admin', 'admin@gestion-compras.com', admin_password, 'Administrador', 'admin'))
+    # Cargar estructuras de producto si aplica
+    try:
+        from database.seed_bom import seed_bom
+        bom = seed_bom(conn)
+        if bom:
+            print(f"   Estructuras de producto cargadas: {bom} renglones de materiales")
+    except Exception as e:
+        print(f"Nota al cargar BOM: {e}")
+        conn.rollback()
 
-    conn.commit()
+    # Crear usuario admin por defecto si no existe
+    try:
+        from werkzeug.security import generate_password_hash
+        admin_password = generate_password_hash('admin123')
+        cursor.execute("""
+            INSERT OR IGNORE INTO usuarios (username, email, password_hash, nombre_completo, rol)
+            VALUES (?, ?, ?, ?, ?)
+        """, ('admin', 'admin@gestion-compras.com', admin_password, 'Administrador', 'admin'))
+        conn.commit()
+    except Exception as e:
+        print(f"Nota al verificar usuario admin: {e}")
+        conn.rollback()
+
     conn.close()
 
     motor = 'PostgreSQL' if IS_POSTGRES else f'SQLite ({get_db_path()})'
     print(f"[OK] Base de datos totalmente inicializada en: {motor}")
-    print("   Usuario admin creado: admin / admin123")
     return motor
 
 
