@@ -29,7 +29,7 @@ def _too_many_attempts(key):
 @auth_bp.route('/login', methods=['POST'])
 def login():
     """Login de usuario - inicia sesión de Flask"""
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
 
     if not data or not data.get('username') or not data.get('password'):
         return jsonify({'error': 'Usuario y contraseña requeridos'}), 400
@@ -41,14 +41,28 @@ def login():
     conn = get_db()
     cursor = conn.cursor()
 
-    cursor.execute("""
-        SELECT id, username, email, password_hash, nombre_completo, rol, activo
-        FROM usuarios WHERE username = ? AND activo = 1
-    """, (data['username'],))
+    try:
+        cursor.execute("""
+            SELECT id, username, email, password_hash, nombre_completo, rol, activo
+            FROM usuarios WHERE username = ?
+        """, (data['username'],))
+        user = cursor.fetchone()
+    except Exception as e:
+        conn.close()
+        print(f"Error consultando usuario en login: {e}")
+        return jsonify({'error': 'Error interno al consultar usuario'}), 500
 
-    user = cursor.fetchone()
+    if not user:
+        conn.close()
+        _login_attempts[client_key].append(time.time())
+        return jsonify({'error': 'Credenciales inválidas'}), 401
 
-    if not user or not check_password_hash(user['password_hash'], data['password']):
+    activo_val = user['activo']
+    if activo_val is not None and str(activo_val).lower() in ('0', 'false', 'f'):
+        conn.close()
+        return jsonify({'error': 'Usuario inactivo'}), 401
+
+    if not check_password_hash(user['password_hash'], data['password']):
         conn.close()
         _login_attempts[client_key].append(time.time())
         return jsonify({'error': 'Credenciales inválidas'}), 401
@@ -61,19 +75,27 @@ def login():
     session['username'] = user['username']
     session['rol'] = user['rol']
 
-    # Registrar inicio de sesión
-    cursor.execute("""
-        INSERT INTO sesiones_usuario (usuario_id, ip_address)
-        VALUES (?, ?)
-    """, (user['id'], request.remote_addr))
-    sesion_id = cursor.lastrowid
+    sesion_id = None
+    try:
+        cursor.execute("""
+            INSERT INTO sesiones_usuario (usuario_id, ip_address)
+            VALUES (?, ?)
+        """, (user['id'], request.remote_addr or '127.0.0.1'))
+        sesion_id = cursor.lastrowid
+        conn.commit()
+    except Exception as e:
+        print(f"Nota: No se pudo registrar entrada en sesiones_usuario ({e})")
+        conn.rollback()
 
-    # Actualizar último acceso
-    cursor.execute("""
-        UPDATE usuarios SET ultimo_acceso = ? WHERE id = ?
-    """, (datetime.now(), user['id']))
+    try:
+        cursor.execute("""
+            UPDATE usuarios SET ultimo_acceso = ? WHERE id = ?
+        """, (datetime.now(), user['id']))
+        conn.commit()
+    except Exception as e:
+        print(f"Nota: No se pudo actualizar ultimo_acceso ({e})")
+        conn.rollback()
 
-    conn.commit()
     conn.close()
 
     return jsonify({

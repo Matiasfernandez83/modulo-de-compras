@@ -6,11 +6,14 @@ export async function exportToExcel(endpoint, filename) {
         showExportLoading();
         
         const token = localStorage.getItem('access_token');
+        const headers = {};
+        if (token) {
+            headers['Authorization'] = `Bearer ${token}`;
+        }
         const response = await fetch(`${API.baseURL}${endpoint}`, {
             method: 'GET',
-            headers: {
-                'Authorization': `Bearer ${token}`
-            }
+            headers: headers,
+            credentials: 'include'
         });
         
         if (!response.ok) {
