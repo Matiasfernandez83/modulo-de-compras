@@ -492,9 +492,10 @@ function renderMatrizTabla() {
                        style="width:68px; text-align:right" title="Cantidad a comprar a este proveedor"
                        oninput="window.competenciaModule.editCelda(${i},${p.proveedor_id},'cantidad',this.value)">
                 <input type="number" min="0" step="0.01" value="${c.precio ?? ''}" placeholder="precio"
-                       style="width:78px; text-align:right; ${esMejor ? 'color:#2e7d32;font-weight:bold' : ''}" title="Precio unitario"
+                       style="width:78px; text-align:right; ${esMejor ? 'color:#2e7d32;font-weight:bold' : ''}" title="Precio de la presentación"
                        oninput="window.competenciaModule.editCelda(${i},${p.proveedor_id},'precio',this.value)">
                 ${esMejor ? '✓' : ''}
+                ${renderSubCelda(c)}
             </td>`;
         }).join('');
         return `<tr>
@@ -516,7 +517,8 @@ function renderMatrizTabla() {
     return `<table class="table">
         <thead><tr>
             <th>Código</th><th>Insumo</th><th>Cant. req.</th><th>Asignado</th>
-            ${data.proveedores.map(p => `<th style="text-align:center">${p.nombre}</th>`).join('')}
+            ${data.proveedores.map(p => `<th style="text-align:center">${p.nombre}` +
+                `${p.forma_pago ? `<br><small style="font-weight:normal;color:#666">${p.forma_pago}</small>` : ''}</th>`).join('')}
         </tr></thead>
         <tbody>${filas}</tbody>
         <tfoot><tr style="border-top:2px solid #1F4E79">
@@ -524,6 +526,19 @@ function renderMatrizTabla() {
             ${filaTotales}
         </tr></tfoot>
     </table>`;
+}
+
+// Sub-línea de cada celda: precio unitario normalizado y variación CS% con
+// color de semáforo (verde = en la referencia, amarillo = más barato, rojo = más caro).
+function renderSubCelda(c) {
+    if (!c || c.precio_unitario == null) return '';
+    const colores = { verde: '#2e7d32', amarillo: '#F9A825', rojo: '#c62828' };
+    const color = colores[c.semaforo] || '#666';
+    const unit = Number(c.precio_unitario).toLocaleString('es-AR', { maximumFractionDigits: 2 });
+    const cs = (c.cs_pct == null) ? '' :
+        ` · ${c.cs_pct > 0 ? '+' : ''}${Number(c.cs_pct).toFixed(1)}%`;
+    const part = (c.participacion) ? ` · ${Number(c.participacion).toFixed(0)}%` : '';
+    return `<div style="font-size:11px;color:${color}" title="Precio unitario (por unidad base)${part ? ' · participación' : ''}">u $${unit}${cs}${part}</div>`;
 }
 
 // Recalcula "asignado" por fila y totales por proveedor SIN recrear los inputs

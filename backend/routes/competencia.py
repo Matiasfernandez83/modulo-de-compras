@@ -2,12 +2,17 @@ from flask import Blueprint, request, jsonify
 from middleware.session_auth import login_required, get_current_user_id, require_permission
 import sqlite3
 from routes.audit import registrar_auditoria
+from services.notification_service import crear_notificacion
 
 competencia_bp = Blueprint('competencia', __name__)
 
 import os
 
 from database.connection import get_db
+from services.comparativa import (
+    precio_unitario_normalizado, variacion_cs, clasificar_semaforo,
+    participacion, referencia_precio,
+)
 
 @competencia_bp.route('', methods=['GET'])
 @login_required
@@ -162,7 +167,7 @@ def get_matriz_comparacion(id):
         return jsonify({'error': 'Competencia no encontrada'}), 404
 
     proveedores = [dict(row) for row in cursor.execute("""
-        SELECT cp.proveedor_id, p.nombre, p.plazo_pago, p.tiempo_entrega
+        SELECT cp.proveedor_id, p.nombre, p.forma_pago, p.plazo_pago, p.tiempo_entrega
         FROM competencia_proveedores cp
         JOIN proveedores p ON cp.proveedor_id = p.id
         WHERE cp.competencia_id = ?
@@ -170,7 +175,8 @@ def get_matriz_comparacion(id):
     """, (id,)).fetchall()]
 
     items_raw = cursor.execute("""
-        SELECT ci.articulo_id, ci.cantidad_necesaria, ci.compra_sugerida,
+        SELECT ci.articulo_id, ci.cantidad_necesaria, ci.necesidad,
+               ci.stock_disponible, ci.compra_sugerida, ci.coeficiente_conversion,
                a.codigo_interno, a.nombre, a.unidad_medida, s.nombre as categoria
         FROM competencia_items ci
         JOIN articulos a ON ci.articulo_id = a.id
@@ -179,8 +185,9 @@ def get_matriz_comparacion(id):
         ORDER BY s.nombre, a.nombre
     """, (id,)).fetchall()
 
-    # Precio de cada artículo por cada proveedor participante (último precio vigente)
-    precios = {}  # (articulo_id, proveedor_id) -> precio_neto
+    # Precio de cada artículo por cada proveedor participante (último precio vigente),
+    # junto con su coeficiente de conversión (indice_precio) y presentación.
+    precios = {}  # (articulo_id, proveedor_id) -> {'precio', 'coef', 'presentacion'}
     if proveedores and items_raw:
         art_ids = [it['articulo_id'] for it in items_raw]
         prov_ids = [p['proveedor_id'] for p in proveedores]
@@ -188,7 +195,7 @@ def get_matriz_comparacion(id):
         prov_ph = ','.join('?' * len(prov_ids))
         for row in cursor.execute(f"""
             SELECT lpi.articulo_id, lp.proveedor_id,
-                   lpi.precio_neto, lp.fecha_vigencia
+                   lpi.precio_neto, lpi.indice_precio, lpi.presentacion, lp.fecha_vigencia
             FROM lista_precios_items lpi
             JOIN listas_precios lp ON lpi.lista_precio_id = lp.id AND lp.activo = 1
             WHERE lpi.articulo_id IN ({art_ph}) AND lp.proveedor_id IN ({prov_ph})
@@ -196,7 +203,28 @@ def get_matriz_comparacion(id):
             ORDER BY lp.fecha_vigencia ASC
         """, (*art_ids, *prov_ids)).fetchall():
             # ASC + sobreescritura deja el precio de la lista más reciente
-            precios[(row['articulo_id'], row['proveedor_id'])] = row['precio_neto']
+            precios[(row['articulo_id'], row['proveedor_id'])] = {
+                'precio': row['precio_neto'],
+                'coef': row['indice_precio'],
+                'presentacion': row['presentacion'],
+            }
+
+    # Última compra por artículo (referencia para el semáforo): el precio unitario
+    # más reciente en OC/facturas ya emitidas.
+    ultima_compra = {}  # articulo_id -> precio_unitario
+    if items_raw:
+        art_ids = [it['articulo_id'] for it in items_raw]
+        art_ph = ','.join('?' * len(art_ids))
+        for row in cursor.execute(f"""
+            SELECT ci.articulo_id, ci.precio_unitario
+            FROM comprobante_items ci
+            JOIN comprobantes c ON ci.comprobante_id = c.id
+            WHERE ci.articulo_id IN ({art_ph})
+              AND c.tipo IN ('orden_compra', 'factura')
+              AND ci.precio_unitario IS NOT NULL
+            ORDER BY c.fecha_emision ASC, c.id ASC
+        """, art_ids).fetchall():
+            ultima_compra[row['articulo_id']] = row['precio_unitario']
 
     # Cantidades y precios ya cargados en la comparativa (ofertas guardadas)
     ofertas = {}  # (articulo_id, proveedor_id) -> {cantidad, precio_unitario}
@@ -211,23 +239,47 @@ def get_matriz_comparacion(id):
     items = []
     for it in items_raw:
         fila = dict(it)
+        art_id = it['articulo_id']
+        necesidad = it['cantidad_necesaria']
+        coef_item = it['coeficiente_conversion']
         celdas = {}
-        validos = []
+        norm_por_pid = {}       # pid -> precio normalizado
+        asignado = 0.0
         for p in proveedores:
             pid = p['proveedor_id']
-            oferta = ofertas.get((it['articulo_id'], pid))
-            # El precio guardado en la oferta manda; si no hay, el de la lista de precios
+            oferta = ofertas.get((art_id, pid))
+            info = precios.get((art_id, pid)) or {}
+            # El precio guardado en la oferta manda; si no hay, el de la lista
             precio = (oferta['precio_unitario'] if oferta and oferta['precio_unitario'] is not None
-                      else precios.get((it['articulo_id'], pid)))
+                      else info.get('precio'))
+            # Coeficiente de conversión: el de la presentación del proveedor; si no,
+            # el del ítem de la competencia; si no, 1 (sin conversión).
+            coef = info.get('coef') or coef_item
+            precio_norm = precio_unitario_normalizado(precio, coef)
+            cantidad = oferta['cantidad'] if oferta else 0
+            asignado += float(cantidad or 0)
             celdas[pid] = {
                 'precio': precio,
-                'cantidad': oferta['cantidad'] if oferta else 0,
+                'cantidad': cantidad,
+                'precio_unitario': precio_norm,
+                'presentacion': info.get('presentacion'),
+                'participacion': participacion(cantidad, necesidad),
             }
-            if precio is not None:
-                validos.append((pid, precio))
-        mejor = min(validos, key=lambda x: x[1])[0] if validos else None
+            if precio_norm is not None:
+                norm_por_pid[pid] = precio_norm
+        # Referencia y semáforo por celda (CS%)
+        referencia = referencia_precio(norm_por_pid.values(), ultima_compra.get(art_id))
+        for pid, cel in celdas.items():
+            cs = variacion_cs(cel['precio_unitario'], referencia)
+            cel['cs_pct'] = cs
+            cel['semaforo'] = clasificar_semaforo(cs)
+        # El más barato se decide por PRECIO UNITARIO normalizado (no por el
+        # precio de la presentación), como en Polaris.
+        mejor = min(norm_por_pid.items(), key=lambda x: x[1])[0] if norm_por_pid else None
         fila['celdas'] = celdas
         fila['mejor_proveedor_id'] = mejor
+        fila['asignado'] = asignado
+        fila['precio_referencia'] = referencia
         items.append(fila)
 
     conn.close()
@@ -333,38 +385,64 @@ def generar_oc_competencia(id):
         conn.close()
         return jsonify({'error': 'La competencia debe estar en estado CONFIRMADA para generar las Órdenes de Compra'}), 400
 
-    # Obtener ítems que tienen proveedor seleccionado
-    cursor.execute("""
-        SELECT ci.articulo_id, ci.cantidad_necesaria, ci.compra_sugerida,
-               ci.proveedor_seleccionado_id, ci.precio_seleccionado,
-               a.codigo_interno, a.nombre as articulo_nombre
-        FROM competencia_items ci
-        JOIN articulos a ON ci.articulo_id = a.id
-        WHERE ci.competencia_id = ? AND ci.proveedor_seleccionado_id IS NOT NULL
-    """, (id,))
-    items = cursor.fetchall()
-
-    if not items:
-        conn.close()
-        return jsonify({'error': 'No hay insumos con proveedor adjudicado/seleccionado en esta competencia'}), 400
-
-    # Agrupar por proveedor seleccionado
+    # Adjudicación: se toma de las ofertas cargadas en la matriz (una cantidad y
+    # un precio por proveedor). Esto soporta compra COMPARTIDA (un mismo insumo
+    # repartido entre varios proveedores), como en Polaris.
     por_proveedor = {}
-    for item in items:
-        pid = item['proveedor_seleccionado_id']
-        por_proveedor.setdefault(pid, []).append(item)
+    for row in cursor.execute("""
+        SELECT co.proveedor_id, co.articulo_id, co.cantidad, co.precio_unitario,
+               a.codigo_interno, a.nombre as articulo_nombre
+        FROM competencia_ofertas co
+        JOIN articulos a ON co.articulo_id = a.id
+        WHERE co.competencia_id = ? AND co.cantidad > 0 AND co.precio_unitario IS NOT NULL
+    """, (id,)).fetchall():
+        por_proveedor.setdefault(row['proveedor_id'], []).append({
+            'articulo_id': row['articulo_id'],
+            'codigo_interno': row['codigo_interno'],
+            'articulo_nombre': row['articulo_nombre'],
+            'cantidad': row['cantidad'],
+            'precio': row['precio_unitario'],
+        })
+
+    # Fallback: compatibilidad con el método anterior (proveedor_seleccionado_id)
+    if not por_proveedor:
+        for item in cursor.execute("""
+            SELECT ci.articulo_id, ci.cantidad_necesaria, ci.compra_sugerida,
+                   ci.proveedor_seleccionado_id, ci.precio_seleccionado,
+                   a.codigo_interno, a.nombre as articulo_nombre
+            FROM competencia_items ci
+            JOIN articulos a ON ci.articulo_id = a.id
+            WHERE ci.competencia_id = ? AND ci.proveedor_seleccionado_id IS NOT NULL
+        """, (id,)).fetchall():
+            cant = item['compra_sugerida'] if item['compra_sugerida'] is not None else item['cantidad_necesaria']
+            por_proveedor.setdefault(item['proveedor_seleccionado_id'], []).append({
+                'articulo_id': item['articulo_id'],
+                'codigo_interno': item['codigo_interno'],
+                'articulo_nombre': item['articulo_nombre'],
+                'cantidad': cant,
+                'precio': item['precio_seleccionado'],
+            })
+
+    if not por_proveedor:
+        conn.close()
+        return jsonify({'error': 'No hay insumos adjudicados (con cantidad y precio por proveedor) en esta competencia'}), 400
 
     from datetime import date
     today_str = date.today().isoformat()
     ordenes_creadas = []
 
     for prov_id, prov_items in por_proveedor.items():
-        # Calcular totales
+        # Forma de pago del proveedor (va en la cabecera de la OC, estilo Polaris)
+        prov_row = cursor.execute(
+            "SELECT nombre, forma_pago FROM proveedores WHERE id = ?", (prov_id,)
+        ).fetchone()
+        prov_nombre = prov_row['nombre'] if prov_row else 'Proveedor'
+        forma_pago = prov_row['forma_pago'] if prov_row else None
+
+        # Totales (neto con descuentos ya aplicados en el precio) + IVA 21%
         subtotal = 0.0
         for item in prov_items:
-            cant = float(item['compra_sugerida'] if item['compra_sugerida'] is not None else item['cantidad_necesaria'] or 0)
-            precio = float(item['precio_seleccionado'] or 0)
-            subtotal += cant * precio
+            subtotal += float(item['cantidad'] or 0) * float(item['precio'] or 0)
 
         iva = subtotal * 0.21
         total = subtotal + iva
@@ -374,11 +452,13 @@ def generar_oc_competencia(id):
         count = cursor.fetchone()['c'] + 1
         numero_oc = f'OC-{count:04d}'
 
+        observaciones = f'Generada desde la Comparativa "{comp["nombre"]}" (#{id}).'
+
         cursor.execute("""
             INSERT INTO comprobantes
             (tipo, numero, fecha_emision, proveedor_id, deposito_id, competencia_id,
-             subtotal, iva, total, estado, usuario_creacion_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             subtotal, iva, total, estado, forma_pago, observaciones, usuario_creacion_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             'orden_compra',
             numero_oc,
@@ -390,22 +470,20 @@ def generar_oc_competencia(id):
             iva,
             total,
             'abierta',
+            forma_pago,
+            observaciones,
             current_user_id
         ))
         oc_id = cursor.lastrowid
 
         for item in prov_items:
-            cant = float(item['compra_sugerida'] if item['compra_sugerida'] is not None else item['cantidad_necesaria'] or 0)
-            precio = float(item['precio_seleccionado'] or 0)
+            cant = float(item['cantidad'] or 0)
+            precio = float(item['precio'] or 0)
             cursor.execute("""
                 INSERT INTO comprobante_items
                 (comprobante_id, articulo_id, cantidad, precio_unitario, subtotal)
                 VALUES (?, ?, ?, ?, ?)
             """, (oc_id, item['articulo_id'], cant, precio, cant * precio))
-
-        cursor.execute("SELECT nombre FROM proveedores WHERE id = ?", (prov_id,))
-        prov_row = cursor.fetchone()
-        prov_nombre = prov_row['nombre'] if prov_row else 'Proveedor'
 
         ordenes_creadas.append({
             'id': oc_id,
