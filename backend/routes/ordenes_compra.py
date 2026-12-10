@@ -426,15 +426,35 @@ def recepcionar_orden_compra(id):
     ))
     rec_id = cursor.lastrowid
 
-    # Copiar items
+    # Copiar items y actualizar stock (ingreso por recepción)
     cursor.execute("SELECT * FROM comprobante_items WHERE comprobante_id = ?", (id,))
     items = cursor.fetchall()
+    deposito_id = orden['deposito_id']
     for item in items:
         cursor.execute("""
             INSERT INTO comprobante_items
             (comprobante_id, articulo_id, cantidad, precio_unitario, subtotal)
             VALUES (?, ?, ?, ?, ?)
         """, (rec_id, item['articulo_id'], item['cantidad'], item['precio_unitario'], item['subtotal']))
+
+        aid = item['articulo_id']
+        cant = item['cantidad'] or 0
+        # Stock a nivel artículo
+        cursor.execute("""
+            INSERT INTO stock (articulo_id, cantidad) VALUES (?, ?)
+            ON CONFLICT(articulo_id) DO UPDATE SET cantidad = cantidad + ?
+        """, (aid, cant, cant))
+        # Stock por depósito (si hay depósito)
+        if deposito_id:
+            cursor.execute("""
+                INSERT INTO stock_por_deposito (articulo_id, deposito_id, cantidad) VALUES (?, ?, ?)
+                ON CONFLICT(articulo_id, deposito_id) DO UPDATE SET cantidad = cantidad + ?
+            """, (aid, deposito_id, cant, cant))
+        # Movimiento de ingreso
+        cursor.execute("""
+            INSERT INTO stock_movimientos (articulo_id, deposito_id, tipo, cantidad, motivo, comprobante_id, usuario_id)
+            VALUES (?, ?, 'ingreso', ?, ?, ?, ?)
+        """, (aid, deposito_id, cant, f'Recepción {numero_rec}', rec_id, current_user_id))
 
     # Vincular en comprobantes_relaciones
     cursor.execute("""

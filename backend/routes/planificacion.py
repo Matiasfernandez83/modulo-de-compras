@@ -113,10 +113,12 @@ def create_planificacion():
 
     cursor.execute("""
         INSERT INTO planificaciones (nombre, descripcion, fecha_inicio, fecha_fin,
-                                     producto_id, cantidad_unidades, usuario_creacion_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+                                     producto_id, cantidad_unidades, taller, fecha_entrega,
+                                     usuario_creacion_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (data['nombre'], data.get('descripcion'), data.get('fecha_inicio'),
-          data.get('fecha_fin'), producto_id, cantidad_unidades, get_current_user_id()))
+          data.get('fecha_fin'), producto_id, cantidad_unidades,
+          data.get('taller'), data.get('fecha_entrega'), get_current_user_id()))
     plan_id = cursor.lastrowid
 
     items_generados = 0

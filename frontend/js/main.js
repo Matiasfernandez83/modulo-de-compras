@@ -8,6 +8,8 @@ import { initListasPrecios } from './modules/listas_precios.js';
 import { initPlanificacion } from './modules/planificacion.js';
 import { initCompetencia } from './modules/competencia.js';
 import { initOrdenesCompra } from './modules/ordenes_compra.js';
+import { initRequisiciones } from './modules/requisiciones.js';
+import { initStock } from './modules/stock.js';
 import { initUsuarios } from './modules/usuarios.js';
 import { initNotifications } from './modules/notifications.js';
 
@@ -143,6 +145,8 @@ async function loadModule(moduleName) {
         'planificacion': 'Planificación',
         'competencia': 'Competencia',
         'ordenes-compra': 'Órdenes de Compra',
+        'requisiciones': 'Requisiciones',
+        'stock': 'Stock',
         'usuarios': 'Usuarios'
     };
     
@@ -173,6 +177,12 @@ async function loadModule(moduleName) {
                 break;
             case 'ordenes-compra':
                 await initOrdenesCompra();
+                break;
+            case 'requisiciones':
+                await initRequisiciones();
+                break;
+            case 'stock':
+                await initStock();
                 break;
             case 'usuarios':
                 await initUsuarios();
