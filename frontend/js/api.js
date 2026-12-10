@@ -161,6 +161,13 @@ export const CompetenciaAPI = {
     confirmar: (id) => API.put(`/competencia/${id}/confirmar`, {}),
     getMatriz: (id) => API.get(`/competencia/${id}/matriz`),
     saveMatriz: (id, data) => API.put(`/competencia/${id}/matriz`, data),
+    getConsolidado: (id) => API.get(`/competencia/${id}/consolidado`),
+    getDistribucion: (id) => API.get(`/competencia/${id}/distribucion`),
+    getDashboard: (id) => API.get(`/competencia/${id}/dashboard`),
+    getAnalisis: (id) => API.get(`/competencia/${id}/analisis`),
+    getEjecucion: (id) => API.get(`/competencia/${id}/ejecucion`),
+    getControlEntregas: (id) => API.get(`/competencia/${id}/control-entregas`),
+    getOrigenNecesidad: (id) => API.get(`/competencia/${id}/origen-necesidad`),
     generarOC: (id) => API.post(`/competencia/${id}/generar-oc`, {})
 };
 

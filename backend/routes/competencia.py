@@ -13,6 +13,11 @@ from services.comparativa import (
     precio_unitario_normalizado, variacion_cs, clasificar_semaforo,
     participacion, referencia_precio,
 )
+from services.comparativa_vistas import (
+    ppm_ponderado, consolidado as armar_consolidado, distribucion as armar_distribucion,
+    dashboard_kpis, analisis as armar_analisis, ejecucion as armar_ejecucion,
+    control_entregas as armar_control_entregas,
+)
 
 @competencia_bp.route('', methods=['GET'])
 @login_required
@@ -525,3 +530,250 @@ def generar_oc_competencia(id):
         'ordenes_creadas': ordenes_creadas
     }), 201
 
+
+
+# ---------------------------------------------------------------------------
+# Vistas de la Competencia estilo Polaris (solo lectura)
+# ---------------------------------------------------------------------------
+
+def _comp_existe(cursor, id):
+    return cursor.execute("SELECT 1 FROM competencias WHERE id = ?", (id,)).fetchone() is not None
+
+
+def _ofertas_adjudicadas(cursor, id):
+    """Ofertas con cantidad adjudicada (cantidad > 0) de la competencia."""
+    return [dict(r) for r in cursor.execute("""
+        SELECT co.articulo_id, co.cantidad, co.precio_unitario,
+               co.proveedor_id, p.nombre AS proveedor_nombre,
+               a.codigo_interno AS codigo, a.nombre AS articulo_nombre,
+               s.nombre AS categoria
+        FROM competencia_ofertas co
+        JOIN proveedores p ON co.proveedor_id = p.id
+        JOIN articulos a ON co.articulo_id = a.id
+        LEFT JOIN subcategorias s ON a.subcategoria_id = s.id
+        WHERE co.competencia_id = ? AND co.cantidad > 0
+    """, (id,)).fetchall()]
+
+
+def _coef_por_articulo(cursor, id):
+    coef = {}
+    for r in cursor.execute("""
+        SELECT articulo_id, coeficiente_conversion
+        FROM competencia_items WHERE competencia_id = ?
+    """, (id,)).fetchall():
+        coef[r['articulo_id']] = r['coeficiente_conversion']
+    return coef
+
+
+def _items_necesidad(cursor, id):
+    return [dict(r) for r in cursor.execute("""
+        SELECT ci.articulo_id, ci.necesidad, ci.cantidad_necesaria,
+               a.codigo_interno AS codigo, a.nombre AS articulo_nombre,
+               s.nombre AS categoria
+        FROM competencia_items ci
+        JOIN articulos a ON ci.articulo_id = a.id
+        LEFT JOIN subcategorias s ON a.subcategoria_id = s.id
+        WHERE ci.competencia_id = ?
+        ORDER BY s.nombre, a.nombre
+    """, (id,)).fetchall()]
+
+
+def _ocs_competencia(cursor, id):
+    return [dict(r) for r in cursor.execute("""
+        SELECT c.id, c.estado, c.total, c.proveedor_id, p.nombre AS proveedor_nombre
+        FROM comprobantes c
+        LEFT JOIN proveedores p ON c.proveedor_id = p.id
+        WHERE c.tipo = 'orden_compra' AND c.competencia_id = ?
+    """, (id,)).fetchall()]
+
+
+def _recibido_por_articulo(cursor, id):
+    """Cantidad recibida por artículo: partes de recepción vinculados a las OC
+    de la competencia (en cualquier sentido de la relación)."""
+    rec = {}
+    for r in cursor.execute("""
+        SELECT ci.articulo_id, SUM(ci.cantidad) AS recibido
+        FROM comprobantes oc
+        JOIN comprobantes_relaciones rel
+             ON (rel.comprobante_origen_id = oc.id OR rel.comprobante_destino_id = oc.id)
+        JOIN comprobantes pr
+             ON pr.id = (CASE WHEN rel.comprobante_origen_id = oc.id
+                              THEN rel.comprobante_destino_id
+                              ELSE rel.comprobante_origen_id END)
+            AND pr.tipo = 'parte_recepcion'
+        JOIN comprobante_items ci ON ci.comprobante_id = pr.id
+        WHERE oc.tipo = 'orden_compra' AND oc.competencia_id = ?
+        GROUP BY ci.articulo_id
+    """, (id,)).fetchall():
+        rec[r['articulo_id']] = r['recibido']
+    return rec
+
+
+@competencia_bp.route('/<int:id>/consolidado', methods=['GET'])
+@login_required
+def vista_consolidado(id):
+    conn = get_db(); cursor = conn.cursor()
+    if not _comp_existe(cursor, id):
+        conn.close(); return jsonify({'error': 'Competencia no encontrada'}), 404
+    ofertas = _ofertas_adjudicadas(cursor, id)
+    coef = _coef_por_articulo(cursor, id)
+    conn.close()
+    filas = armar_consolidado(ofertas, coef)
+    total = round(sum(f['importe'] for f in filas), 2)
+    return jsonify({'items': filas, 'total': total}), 200
+
+
+@competencia_bp.route('/<int:id>/distribucion', methods=['GET'])
+@login_required
+def vista_distribucion(id):
+    conn = get_db(); cursor = conn.cursor()
+    if not _comp_existe(cursor, id):
+        conn.close(); return jsonify({'error': 'Competencia no encontrada'}), 404
+    ofertas = _ofertas_adjudicadas(cursor, id)
+    conn.close()
+    return jsonify({'proveedores': armar_distribucion(ofertas)}), 200
+
+
+@competencia_bp.route('/<int:id>/dashboard', methods=['GET'])
+@login_required
+def vista_dashboard(id):
+    conn = get_db(); cursor = conn.cursor()
+    if not _comp_existe(cursor, id):
+        conn.close(); return jsonify({'error': 'Competencia no encontrada'}), 404
+    ocs = _ocs_competencia(cursor, id)
+    # Aprobado / pendiente por proveedor (para los gráficos)
+    por_prov = {}
+    for oc in ocs:
+        pid = oc['proveedor_id']
+        estado = (oc['estado'] or '').lower()
+        if estado == 'cancelada':
+            continue
+        d = por_prov.setdefault(pid, {'proveedor_id': pid, 'proveedor_nombre': oc['proveedor_nombre'],
+                                      'aprobado': 0.0, 'pendiente': 0.0})
+        total = float(oc['total'] or 0)
+        if estado == 'abierta':
+            d['pendiente'] += total
+        else:
+            d['aprobado'] += total
+    conn.close()
+    payload = dashboard_kpis(ocs)
+    payload['por_proveedor'] = sorted(por_prov.values(),
+                                      key=lambda x: (x['aprobado'] + x['pendiente']), reverse=True)
+    return jsonify(payload), 200
+
+
+@competencia_bp.route('/<int:id>/analisis', methods=['GET'])
+@login_required
+def vista_analisis(id):
+    conn = get_db(); cursor = conn.cursor()
+    if not _comp_existe(cursor, id):
+        conn.close(); return jsonify({'error': 'Competencia no encontrada'}), 404
+    items = _items_necesidad(cursor, id)
+    ofertas = _ofertas_adjudicadas(cursor, id)
+    recibido = _recibido_por_articulo(cursor, id)
+    conn.close()
+    comprado_por_art = {}
+    ppm_pairs = {}
+    for o in ofertas:
+        art = o['articulo_id']
+        comprado_por_art[art] = comprado_por_art.get(art, 0) + float(o['cantidad'] or 0)
+        ppm_pairs.setdefault(art, []).append((o['cantidad'], o['precio_unitario']))
+    ppm_comprado = {art: ppm_ponderado(pares) for art, pares in ppm_pairs.items()}
+    filas = armar_analisis(items, comprado_por_art, recibido, ppm_comprado, ppm_comprado)
+    return jsonify({'items': filas}), 200
+
+
+@competencia_bp.route('/<int:id>/ejecucion', methods=['GET'])
+@login_required
+def vista_ejecucion(id):
+    conn = get_db(); cursor = conn.cursor()
+    if not _comp_existe(cursor, id):
+        conn.close(); return jsonify({'error': 'Competencia no encontrada'}), 404
+    items = _items_necesidad(cursor, id)
+    ofertas = _ofertas_adjudicadas(cursor, id)
+    conn.close()
+    comprado_por_art = {}
+    for o in ofertas:
+        art = o['articulo_id']
+        comprado_por_art[art] = comprado_por_art.get(art, 0) + float(o['cantidad'] or 0)
+    return jsonify({'items': armar_ejecucion(items, comprado_por_art)}), 200
+
+
+@competencia_bp.route('/<int:id>/control-entregas', methods=['GET'])
+@login_required
+def vista_control_entregas(id):
+    conn = get_db(); cursor = conn.cursor()
+    if not _comp_existe(cursor, id):
+        conn.close(); return jsonify({'error': 'Competencia no encontrada'}), 404
+    ocs = _ocs_competencia(cursor, id)
+    # Importe recibido por OC (suma de los partes de recepción vinculados)
+    recibido_por_oc = {}
+    for r in cursor.execute("""
+        SELECT oc.id AS oc_id, SUM(ci.cantidad * COALESCE(ci.precio_unitario, 0)) AS recibido
+        FROM comprobantes oc
+        JOIN comprobantes_relaciones rel
+             ON (rel.comprobante_origen_id = oc.id OR rel.comprobante_destino_id = oc.id)
+        JOIN comprobantes pr
+             ON pr.id = (CASE WHEN rel.comprobante_origen_id = oc.id
+                              THEN rel.comprobante_destino_id
+                              ELSE rel.comprobante_origen_id END)
+            AND pr.tipo = 'parte_recepcion'
+        JOIN comprobante_items ci ON ci.comprobante_id = pr.id
+        WHERE oc.tipo = 'orden_compra' AND oc.competencia_id = ?
+        GROUP BY oc.id
+    """, (id,)).fetchall():
+        recibido_por_oc[r['oc_id']] = r['recibido']
+    conn.close()
+    por_prov = {}
+    for oc in ocs:
+        pid = oc['proveedor_id']
+        d = por_prov.setdefault(pid, {'proveedor_id': pid, 'proveedor_nombre': oc['proveedor_nombre'],
+                                      'operaciones': 0, 'importe': 0.0, 'importe_recibido': 0.0})
+        d['operaciones'] += 1
+        d['importe'] += float(oc['total'] or 0)
+        d['importe_recibido'] += float(recibido_por_oc.get(oc['id'], 0) or 0)
+    return jsonify({'proveedores': armar_control_entregas(list(por_prov.values()))}), 200
+
+
+@competencia_bp.route('/<int:id>/origen-necesidad', methods=['GET'])
+@login_required
+def vista_origen_necesidad(id):
+    """Origen de la necesidad: de qué planificación/requisición y taller sale cada insumo."""
+    conn = get_db(); cursor = conn.cursor()
+    comp = cursor.execute("""
+        SELECT c.id, c.planificacion_id, c.taller, pl.nombre AS plan_nombre,
+               pl.taller AS plan_taller
+        FROM competencias c
+        LEFT JOIN planificaciones pl ON c.planificacion_id = pl.id
+        WHERE c.id = ?
+    """, (id,)).fetchone()
+    if not comp:
+        conn.close(); return jsonify({'error': 'Competencia no encontrada'}), 404
+    comp = dict(comp)
+    taller = comp.get('taller') or comp.get('plan_taller')
+    origen = f"PLAN #{comp['planificacion_id']}" if comp.get('planificacion_id') else 'Manual'
+    filas = []
+    for r in cursor.execute("""
+        SELECT a.codigo_interno AS codigo, a.nombre AS articulo_nombre,
+               s.nombre AS categoria, ci.necesidad,
+               pi.fecha_necesidad
+        FROM competencia_items ci
+        JOIN articulos a ON ci.articulo_id = a.id
+        LEFT JOIN subcategorias s ON a.subcategoria_id = s.id
+        LEFT JOIN planificacion_items pi
+               ON pi.planificacion_id = ? AND pi.articulo_id = ci.articulo_id
+        WHERE ci.competencia_id = ?
+        ORDER BY s.nombre, a.nombre
+    """, (comp.get('planificacion_id'), id)).fetchall():
+        r = dict(r)
+        filas.append({
+            'codigo': r['codigo'],
+            'articulo_nombre': r['articulo_nombre'],
+            'categoria': r['categoria'],
+            'concepto': taller or '-',
+            'fecha': r['fecha_necesidad'],
+            'cantidad': r['necesidad'],
+            'origen': origen,
+        })
+    conn.close()
+    return jsonify({'taller': taller, 'origen': origen, 'items': filas}), 200

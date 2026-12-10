@@ -89,7 +89,10 @@ def init_database():
         ('articulos', 'rubro', 'TEXT'),
         ('articulos', 'subrubro', 'TEXT'),
         ('planificaciones', 'producto_id', 'INTEGER REFERENCES productos(id)'),
-        ('planificaciones', 'cantidad_unidades', 'REAL DEFAULT 1')
+        ('planificaciones', 'cantidad_unidades', 'REAL DEFAULT 1'),
+        # Taller que consume (equivale al "comedor" de Polaris): Fabricación / Mantenimiento
+        ('planificaciones', 'taller', 'TEXT'),
+        ('competencias', 'taller', 'TEXT')
     ]
     for tabla, columna, definicion in migraciones:
         try:

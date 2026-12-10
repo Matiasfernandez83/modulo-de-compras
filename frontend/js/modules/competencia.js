@@ -249,12 +249,16 @@ async function viewCompetencia(id) {
 
     // Hoja de trabajo a pantalla completa (reemplaza el contenido del módulo)
     const contentArea = document.getElementById('content-area');
-    const tabs = ['resumen', 'proveedores', 'articulos', 'comparacion', 'condiciones',
-                  'categorias', 'mejores', 'totales', 'observaciones', 'historial',
-                  'documentos', 'acciones'];
+    const tabs = ['comparacion', 'dashboard', 'analisis', 'consolidado', 'distribucion',
+                  'control', 'ejecucion', 'origen', 'resumen', 'proveedores', 'articulos',
+                  'condiciones', 'categorias', 'mejores', 'totales', 'observaciones',
+                  'historial', 'documentos', 'acciones'];
     const labels = {
+        comparacion: 'Decisión de compra', dashboard: 'Dashboard', analisis: 'Análisis',
+        consolidado: 'Consolidado', distribucion: 'Distribución', control: 'Control de entregas',
+        ejecucion: 'Ejecución de compra', origen: 'Origen de la necesidad',
         resumen: 'Resumen', proveedores: 'Proveedores', articulos: 'Artículos',
-        comparacion: 'Comparación', condiciones: 'Condiciones', categorias: 'Por Categoría',
+        condiciones: 'Condiciones', categorias: 'Por Categoría',
         mejores: 'Mejores Precios', totales: 'Totales', observaciones: 'Observaciones',
         historial: 'Historial', documentos: 'Documentos', acciones: 'Acciones'
     };
@@ -269,7 +273,7 @@ async function viewCompetencia(id) {
             </div>
             <div class="tabs-container">
                 <div class="tabs-nav" id="competencia-tabs" style="display:flex; flex-wrap:wrap; gap:4px; padding:8px 16px; border-bottom:1px solid #eee">
-                    ${tabs.map((t, i) => `<button class="tab-btn${i === 3 ? ' active' : ''}" data-tab="${t}">${labels[t]}</button>`).join('')}
+                    ${tabs.map((t, i) => `<button class="tab-btn${i === 0 ? ' active' : ''}" data-tab="${t}">${labels[t]}</button>`).join('')}
                 </div>
                 <div class="tabs-content" id="competencia-tabs-content" style="padding:16px"></div>
             </div>
@@ -314,6 +318,27 @@ function renderTabContent(tab, competencia) {
             break;
         case 'comparacion':
             renderComparacionTab(competencia);
+            break;
+        case 'dashboard':
+            renderDashboardTab(competencia);
+            break;
+        case 'analisis':
+            renderAnalisisTab(competencia);
+            break;
+        case 'consolidado':
+            renderConsolidadoTab(competencia);
+            break;
+        case 'distribucion':
+            renderDistribucionTab(competencia);
+            break;
+        case 'control':
+            renderControlEntregasTab(competencia);
+            break;
+        case 'ejecucion':
+            renderEjecucionTab(competencia);
+            break;
+        case 'origen':
+            renderOrigenTab(competencia);
             break;
         case 'condiciones':
             container.innerHTML = renderCondicionesTab(competencia);
@@ -806,6 +831,153 @@ function getEstadoClass(estado) {
 }
 
 // Exportar funciones para uso global
+// ===================== Vistas estilo Polaris =====================
+
+const _ars = (v) => (v == null ? '-' : '$ ' + Number(v).toLocaleString('es-AR', { maximumFractionDigits: 2 }));
+const _num = (v) => (v == null ? '-' : Number(v).toLocaleString('es-AR', { maximumFractionDigits: 2 }));
+const _pct = (v) => (v == null ? '-' : (v > 0 ? '+' : '') + Number(v).toFixed(1) + '%');
+const _semColor = (s) => ({ verde: '#2E7D32', amarillo: '#F9A825', rojo: '#C62828' }[s] || '#666');
+
+function _spinner(container) {
+    container.innerHTML = '<div class="flex-center" style="padding:40px"><div class="spinner"></div></div>';
+}
+
+async function renderDashboardTab(competencia) {
+    const c = document.getElementById('competencia-tabs-content');
+    _spinner(c);
+    try {
+        const d = await CompetenciaAPI.getDashboard(competencia.id);
+        const card = (t, v) => `<div style="flex:1; min-width:150px; border:1px solid #eee; border-radius:8px; padding:16px; text-align:center">
+            <div style="color:#666; font-size:13px">${t}</div><div style="font-size:28px; font-weight:700">${v}</div></div>`;
+        c.innerHTML = `
+            <div style="display:flex; flex-wrap:wrap; gap:12px; margin-bottom:16px">
+                ${card('Órdenes emitidas', d.ordenes_emitidas)}
+                ${card('Órdenes aprobadas', d.ordenes_aprobadas)}
+                ${card('Órdenes pendientes', d.ordenes_pendientes)}
+                ${card('Importe total', _ars(d.importe_total))}
+                ${card('Importe aprobado', _ars(d.importe_aprobado))}
+                ${card('Importe pendiente', _ars(d.importe_pendiente))}
+            </div>
+            <h4>Por proveedor</h4>
+            <table class="table"><thead><tr><th>Proveedor</th><th style="text-align:right">Aprobado</th><th style="text-align:right">Pendiente</th></tr></thead><tbody>
+            ${(d.por_proveedor || []).map(p => `<tr><td>${p.proveedor_nombre || '-'}</td><td style="text-align:right">${_ars(p.aprobado)}</td><td style="text-align:right">${_ars(p.pendiente)}</td></tr>`).join('') || '<tr><td colspan="3" class="text-muted">Sin OC generadas todavía.</td></tr>'}
+            </tbody></table>`;
+    } catch (e) { c.innerHTML = '<p class="error-message">Error al cargar el dashboard</p>'; }
+}
+
+function _tablaPorCategoria(items, cols, rowFn) {
+    // Agrupa filas por categoría con subtítulo, como en Polaris
+    let html = `<table class="table"><thead><tr>${cols.map(h => `<th${h.r ? ' style="text-align:right"' : ''}>${h.t}</th>`).join('')}</tr></thead><tbody>`;
+    let catActual = null;
+    (items || []).forEach(it => {
+        const cat = it.categoria || 'Sin categoría';
+        if (cat !== catActual) {
+            catActual = cat;
+            html += `<tr style="background:#f5f5f5"><td colspan="${cols.length}"><strong>${cat}</strong></td></tr>`;
+        }
+        html += rowFn(it);
+    });
+    if (!items || !items.length) html += `<tr><td colspan="${cols.length}" class="text-muted">Sin datos.</td></tr>`;
+    return html + '</tbody></table>';
+}
+
+async function renderAnalisisTab(competencia) {
+    const c = document.getElementById('competencia-tabs-content');
+    _spinner(c);
+    try {
+        const d = await CompetenciaAPI.getAnalisis(competencia.id);
+        const cols = [{ t: 'Insumo' }, { t: 'Necesidad', r: 1 }, { t: 'Comprado', r: 1 }, { t: 'Recibido', r: 1 },
+                      { t: 'PPM compra', r: 1 }, { t: 'Monto compra', r: 1 }];
+        c.innerHTML = _tablaPorCategoria(d.items, cols, it => `<tr>
+            <td>${it.articulo_nombre}</td>
+            <td style="text-align:right">${_num(it.necesidad)}</td>
+            <td style="text-align:right">${_num(it.comprado)}</td>
+            <td style="text-align:right">${_num(it.recibido)}</td>
+            <td style="text-align:right">${_ars(it.ppm_comprado)}</td>
+            <td style="text-align:right">${_ars(it.monto_comprado)}</td></tr>`);
+    } catch (e) { c.innerHTML = '<p class="error-message">Error al cargar el análisis</p>'; }
+}
+
+async function renderConsolidadoTab(competencia) {
+    const c = document.getElementById('competencia-tabs-content');
+    _spinner(c);
+    try {
+        const d = await CompetenciaAPI.getConsolidado(competencia.id);
+        const cols = [{ t: 'Código' }, { t: 'Insumo' }, { t: 'Proveedor' }, { t: 'Precio', r: 1 },
+                      { t: 'Precio unit.', r: 1 }, { t: 'Cant.', r: 1 }, { t: 'Importe', r: 1 }];
+        c.innerHTML = `<p class="text-muted">Total adjudicado: <strong>${_ars(d.total)}</strong></p>` +
+            _tablaPorCategoria(d.items, cols, it => `<tr>
+            <td>${it.codigo || ''}</td><td>${it.articulo_nombre}</td><td>${it.proveedor_nombre || ''}</td>
+            <td style="text-align:right">${_ars(it.precio)}</td>
+            <td style="text-align:right">${_ars(it.precio_unitario)}</td>
+            <td style="text-align:right">${_num(it.cantidad)}</td>
+            <td style="text-align:right">${_ars(it.importe)}</td></tr>`);
+    } catch (e) { c.innerHTML = '<p class="error-message">Error al cargar el consolidado</p>'; }
+}
+
+async function renderDistribucionTab(competencia) {
+    const c = document.getElementById('competencia-tabs-content');
+    _spinner(c);
+    try {
+        const d = await CompetenciaAPI.getDistribucion(competencia.id);
+        const max = Math.max(1, ...(d.proveedores || []).map(p => p.monto));
+        c.innerHTML = `<h4>Distribución de la compra (monto por proveedor)</h4>
+            <div style="display:flex; flex-direction:column; gap:6px">
+            ${(d.proveedores || []).map(p => `<div style="display:flex; align-items:center; gap:8px">
+                <div style="width:220px; text-align:right; font-size:13px">${p.proveedor_nombre || '-'}</div>
+                <div style="flex:1; background:#eee; border-radius:4px"><div style="width:${(p.monto / max * 100)}%; background:#1976D2; color:#fff; padding:4px 8px; border-radius:4px; font-size:12px; white-space:nowrap">${_ars(p.monto)}</div></div>
+            </div>`).join('') || '<p class="text-muted">Sin adjudicaciones todavía.</p>'}
+            </div>`;
+    } catch (e) { c.innerHTML = '<p class="error-message">Error al cargar la distribución</p>'; }
+}
+
+async function renderControlEntregasTab(competencia) {
+    const c = document.getElementById('competencia-tabs-content');
+    _spinner(c);
+    try {
+        const d = await CompetenciaAPI.getControlEntregas(competencia.id);
+        c.innerHTML = `<table class="table"><thead><tr><th>Proveedor</th><th style="text-align:right">Operaciones</th><th style="text-align:right">Importe</th><th style="text-align:right">% Entrega</th></tr></thead><tbody>
+            ${(d.proveedores || []).map(p => {
+                const ind = p.indicador_pct;
+                const col = ind == null ? '#666' : (ind >= 99 ? '#2E7D32' : ind > 0 ? '#F9A825' : '#C62828');
+                return `<tr><td>${p.proveedor_nombre || '-'}</td><td style="text-align:right">${p.operaciones}</td>
+                    <td style="text-align:right">${_ars(p.importe)}</td>
+                    <td style="text-align:right; color:${col}; font-weight:600">${ind == null ? '-' : ind.toFixed(0) + '%'}</td></tr>`;
+            }).join('') || '<tr><td colspan="4" class="text-muted">Sin OC generadas todavía.</td></tr>'}
+            </tbody></table>`;
+    } catch (e) { c.innerHTML = '<p class="error-message">Error al cargar el control de entregas</p>'; }
+}
+
+async function renderEjecucionTab(competencia) {
+    const c = document.getElementById('competencia-tabs-content');
+    _spinner(c);
+    try {
+        const d = await CompetenciaAPI.getEjecucion(competencia.id);
+        const cols = [{ t: 'Insumo' }, { t: 'Requerido', r: 1 }, { t: 'Comprado', r: 1 }, { t: 'Cumplimiento', r: 1 }];
+        c.innerHTML = _tablaPorCategoria(d.items, cols, it => {
+            const cp = it.cumplimiento_pct;
+            const col = cp == null ? '#666' : (cp >= 100 ? '#2E7D32' : cp > 0 ? '#F9A825' : '#C62828');
+            return `<tr><td>${it.articulo_nombre}</td>
+                <td style="text-align:right">${_num(it.total_requerido)}</td>
+                <td style="text-align:right">${_num(it.compra_realizada)}</td>
+                <td style="text-align:right; color:${col}; font-weight:600">${cp == null ? '-' : cp.toFixed(0) + '%'}</td></tr>`;
+        });
+    } catch (e) { c.innerHTML = '<p class="error-message">Error al cargar la ejecución</p>'; }
+}
+
+async function renderOrigenTab(competencia) {
+    const c = document.getElementById('competencia-tabs-content');
+    _spinner(c);
+    try {
+        const d = await CompetenciaAPI.getOrigenNecesidad(competencia.id);
+        const cols = [{ t: 'Insumo' }, { t: 'Taller / Concepto' }, { t: 'Fecha' }, { t: 'Cantidad', r: 1 }, { t: 'Origen' }];
+        c.innerHTML = `<p class="text-muted">Origen: <strong>${d.origen}</strong>${d.taller ? ' · Taller: <strong>' + d.taller + '</strong>' : ''}</p>` +
+            _tablaPorCategoria(d.items, cols, it => `<tr>
+            <td>${it.articulo_nombre}</td><td>${it.concepto || '-'}</td><td>${it.fecha || '-'}</td>
+            <td style="text-align:right">${_num(it.cantidad)}</td><td>${it.origen}</td></tr>`);
+    } catch (e) { c.innerHTML = '<p class="error-message">Error al cargar el origen de la necesidad</p>'; }
+}
+
 window.competenciaModule = {
     showCreateModal,
     closeModal,
