@@ -20,6 +20,11 @@ os.environ['DATABASE_PATH'] = _db_path
 @pytest.fixture(scope='session')
 def app():
     from app import app as flask_app
+    # La app no inicializa la base al importarse (en producción lo hace el
+    # buildCommand de Render). En los tests la creamos acá, una sola vez,
+    # sobre la base temporal definida por DATABASE_PATH.
+    from database.db import init_database
+    init_database()
     flask_app.config['TESTING'] = True
     yield flask_app
     os.close(_db_fd)

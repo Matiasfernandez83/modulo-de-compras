@@ -49,9 +49,14 @@ def create_app():
     from routes.export import export_bp
     from routes.matching import matching_bp
     from routes.planificacion import planificacion_bp
+    from routes.requisiciones import requisiciones_bp
+    from routes.stock import stock_bp
     from routes.productos import productos_bp
     from routes.notifications import notifications_bp
     from routes.audit import audit_bp
+    from routes.facturas import facturas_bp
+    from routes.pagos import pagos_bp
+    from routes.cuenta_corriente import cuenta_corriente_bp
     
     app.register_blueprint(auth_bp, url_prefix='/api/auth')
     app.register_blueprint(usuarios_bp, url_prefix='/api/usuarios')
@@ -65,9 +70,14 @@ def create_app():
     app.register_blueprint(export_bp, url_prefix='/api/export')
     app.register_blueprint(matching_bp, url_prefix='/api/matching')
     app.register_blueprint(planificacion_bp, url_prefix='/api/planificacion')
+    app.register_blueprint(requisiciones_bp, url_prefix='/api/requisiciones')
+    app.register_blueprint(stock_bp, url_prefix='/api/stock')
     app.register_blueprint(productos_bp, url_prefix='/api/productos')
     app.register_blueprint(notifications_bp, url_prefix='/api/notifications')
     app.register_blueprint(audit_bp, url_prefix='/api/audit')
+    app.register_blueprint(facturas_bp, url_prefix='/api/facturas')
+    app.register_blueprint(pagos_bp, url_prefix='/api/pagos')
+    app.register_blueprint(cuenta_corriente_bp, url_prefix='/api/cuenta-corriente')
     
     # Ruta de healthcheck
     @app.route('/api/health')

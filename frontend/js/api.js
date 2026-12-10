@@ -161,6 +161,13 @@ export const CompetenciaAPI = {
     confirmar: (id) => API.put(`/competencia/${id}/confirmar`, {}),
     getMatriz: (id) => API.get(`/competencia/${id}/matriz`),
     saveMatriz: (id, data) => API.put(`/competencia/${id}/matriz`, data),
+    getConsolidado: (id) => API.get(`/competencia/${id}/consolidado`),
+    getDistribucion: (id) => API.get(`/competencia/${id}/distribucion`),
+    getDashboard: (id) => API.get(`/competencia/${id}/dashboard`),
+    getAnalisis: (id) => API.get(`/competencia/${id}/analisis`),
+    getEjecucion: (id) => API.get(`/competencia/${id}/ejecucion`),
+    getControlEntregas: (id) => API.get(`/competencia/${id}/control-entregas`),
+    getOrigenNecesidad: (id) => API.get(`/competencia/${id}/origen-necesidad`),
     generarOC: (id) => API.post(`/competencia/${id}/generar-oc`, {})
 };
 
@@ -169,7 +176,39 @@ export const OrdenesCompraAPI = {
     getById: (id) => API.get(`/ordenes-compra/${id}`),
     create: (data) => API.post('/ordenes-compra', data),
     updateEstado: (id, estado) => API.put(`/ordenes-compra/${id}/estado`, { estado }),
-    recepcionar: (id) => API.post(`/ordenes-compra/${id}/recepcionar`, {})
+    recepcionar: (id) => API.post(`/ordenes-compra/${id}/recepcionar`, {}),
+    getPendientes: (id) => API.get(`/ordenes-compra/${id}/pendientes`),
+    getSaldosPagos: (id) => API.get(`/ordenes-compra/${id}/saldos-pagos`),
+    getSeguimiento: (id) => API.get(`/ordenes-compra/${id}/seguimiento`)
+};
+
+export const RequisicionesAPI = {
+    getAll: () => API.get('/requisiciones'),
+    getById: (id) => API.get(`/requisiciones/${id}`)
+};
+
+export const StockAPI = {
+    porDeposito: () => API.get('/stock/por-deposito'),
+    movimientos: () => API.get('/stock/movimientos'),
+    proyectado: () => API.get('/stock/proyectado')
+};
+
+export const FacturasAPI = {
+    getAll: () => API.get('/facturas'),
+    getById: (id) => API.get(`/facturas/${id}`),
+    create: (data) => API.post('/facturas', data),
+    desdeRecepcion: (recId, data) => API.post(`/facturas/desde-recepcion/${recId}`, data || {})
+};
+
+export const PagosAPI = {
+    getAll: () => API.get('/pagos'),
+    getById: (id) => API.get(`/pagos/${id}`),
+    facturasPendientes: (proveedorId) => API.get(`/pagos/facturas-pendientes/${proveedorId}`),
+    create: (data) => API.post('/pagos', data)
+};
+
+export const CuentaCorrienteAPI = {
+    getByProveedor: (proveedorId) => API.get(`/cuenta-corriente/${proveedorId}`)
 };
 
 export const ProductosAPI = {

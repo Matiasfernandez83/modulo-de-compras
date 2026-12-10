@@ -8,6 +8,11 @@ import { initListasPrecios } from './modules/listas_precios.js';
 import { initPlanificacion } from './modules/planificacion.js';
 import { initCompetencia } from './modules/competencia.js';
 import { initOrdenesCompra } from './modules/ordenes_compra.js';
+import { initRequisiciones } from './modules/requisiciones.js';
+import { initStock } from './modules/stock.js';
+import { initFacturas } from './modules/facturas.js';
+import { initPagos } from './modules/pagos.js';
+import { initCuentaCorriente } from './modules/cuenta_corriente.js';
 import { initUsuarios } from './modules/usuarios.js';
 import { initNotifications } from './modules/notifications.js';
 
@@ -143,6 +148,11 @@ async function loadModule(moduleName) {
         'planificacion': 'Planificación',
         'competencia': 'Competencia',
         'ordenes-compra': 'Órdenes de Compra',
+        'requisiciones': 'Requisiciones',
+        'stock': 'Stock',
+        'facturas': 'Facturas',
+        'pagos': 'Órdenes de Pago',
+        'cuenta-corriente': 'Cuenta Corriente',
         'usuarios': 'Usuarios'
     };
     
@@ -173,6 +183,21 @@ async function loadModule(moduleName) {
                 break;
             case 'ordenes-compra':
                 await initOrdenesCompra();
+                break;
+            case 'requisiciones':
+                await initRequisiciones();
+                break;
+            case 'stock':
+                await initStock();
+                break;
+            case 'facturas':
+                await initFacturas();
+                break;
+            case 'pagos':
+                await initPagos();
+                break;
+            case 'cuenta-corriente':
+                await initCuentaCorriente();
                 break;
             case 'usuarios':
                 await initUsuarios();

@@ -400,3 +400,78 @@ CREATE INDEX IF NOT EXISTS idx_competencia_items_competencia ON competencia_item
 CREATE INDEX IF NOT EXISTS idx_competencia_proveedores_comp ON competencia_proveedores(competencia_id);
 CREATE INDEX IF NOT EXISTS idx_planificacion_items_plan ON planificacion_items(planificacion_id);
 CREATE INDEX IF NOT EXISTS idx_sesiones_usuario ON sesiones_usuario(usuario_id);
+
+-- Movimientos de stock (ingresos por recepción, egresos por consumo de fabricación) [estilo Polaris]
+CREATE TABLE IF NOT EXISTS stock_movimientos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    articulo_id INTEGER NOT NULL,
+    deposito_id INTEGER,
+    tipo TEXT CHECK(tipo IN ('ingreso', 'egreso', 'ajuste')),
+    cantidad REAL NOT NULL,
+    motivo TEXT,
+    comprobante_id INTEGER,
+    fecha DATETIME DEFAULT CURRENT_TIMESTAMP,
+    usuario_id INTEGER,
+    FOREIGN KEY (articulo_id) REFERENCES articulos(id),
+    FOREIGN KEY (deposito_id) REFERENCES depositos(id),
+    FOREIGN KEY (comprobante_id) REFERENCES comprobantes(id)
+);
+
+-- Otros conceptos / percepciones de una factura (ej. Percepción IIBB) [estilo Polaris]
+CREATE TABLE IF NOT EXISTS comprobante_otros_conceptos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    comprobante_id INTEGER NOT NULL,
+    detalle TEXT,
+    porcentaje REAL DEFAULT 0,
+    total REAL NOT NULL,
+    FOREIGN KEY (comprobante_id) REFERENCES comprobantes(id)
+);
+
+-- Orden de pago: imputa facturas con valores + retenciones [estilo Polaris]
+CREATE TABLE IF NOT EXISTS ordenes_pago (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    numero TEXT NOT NULL,
+    fecha DATE NOT NULL,
+    proveedor_id INTEGER NOT NULL,
+    periodo_contable TEXT,
+    total_imputado REAL DEFAULT 0,
+    total_valores REAL DEFAULT 0,
+    total_retenciones REAL DEFAULT 0,
+    total_a_pagar REAL DEFAULT 0,
+    observaciones TEXT,
+    comprobante_id INTEGER,
+    usuario_id INTEGER,
+    fecha_creacion DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (proveedor_id) REFERENCES proveedores(id),
+    FOREIGN KEY (comprobante_id) REFERENCES comprobantes(id)
+);
+
+CREATE TABLE IF NOT EXISTS orden_pago_facturas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    orden_pago_id INTEGER NOT NULL,
+    factura_id INTEGER NOT NULL,
+    monto_imputado REAL NOT NULL,
+    FOREIGN KEY (orden_pago_id) REFERENCES ordenes_pago(id),
+    FOREIGN KEY (factura_id) REFERENCES comprobantes(id)
+);
+
+CREATE TABLE IF NOT EXISTS orden_pago_valores (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    orden_pago_id INTEGER NOT NULL,
+    tipo TEXT,
+    banco TEXT,
+    numero TEXT,
+    fecha_cobranza DATE,
+    monto REAL NOT NULL,
+    FOREIGN KEY (orden_pago_id) REFERENCES ordenes_pago(id)
+);
+
+CREATE TABLE IF NOT EXISTS orden_pago_retenciones (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    orden_pago_id INTEGER NOT NULL,
+    tipo TEXT,
+    base REAL DEFAULT 0,
+    porcentaje REAL DEFAULT 0,
+    monto REAL NOT NULL,
+    FOREIGN KEY (orden_pago_id) REFERENCES ordenes_pago(id)
+);

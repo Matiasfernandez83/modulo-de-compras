@@ -89,7 +89,18 @@ def init_database():
         ('articulos', 'rubro', 'TEXT'),
         ('articulos', 'subrubro', 'TEXT'),
         ('planificaciones', 'producto_id', 'INTEGER REFERENCES productos(id)'),
-        ('planificaciones', 'cantidad_unidades', 'REAL DEFAULT 1')
+        ('planificaciones', 'cantidad_unidades', 'REAL DEFAULT 1'),
+        # Taller que consume (equivale al "comedor" de Polaris): Fabricación / Mantenimiento
+        ('planificaciones', 'taller', 'TEXT'),
+        ('competencias', 'taller', 'TEXT'),
+        # Fecha de entrega de la requisición (para desplegar la demanda por fecha, como Polaris)
+        ('planificaciones', 'fecha_entrega', 'DATE'),
+        # Punto de pedido del artículo (reposición de stock, estilo Polaris)
+        ('articulos', 'punto_pedido', 'REAL DEFAULT 0'),
+        # Lista de precios con la que se armó la OC/factura (trazabilidad, estilo Polaris)
+        ('comprobantes', 'lista_precios_id', 'INTEGER'),
+        # Otros conceptos (percepciones) de la factura, estilo Polaris
+        ('comprobantes', 'otros_conceptos', 'REAL DEFAULT 0')
     ]
     for tabla, columna, definicion in migraciones:
         try:
@@ -97,6 +108,89 @@ def init_database():
             conn.commit()
         except Exception as e:
             print(f"Nota: No se pudo agregar la columna {tabla}.{columna} ({e})")
+            conn.rollback()
+
+    # Tablas nuevas idempotentes (aditivas) para bases ya creadas
+    tablas_nuevas = [
+        # Movimientos de stock (ingresos por recepción, egresos por consumo de fabricación)
+        """CREATE TABLE IF NOT EXISTS stock_movimientos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            articulo_id INTEGER NOT NULL,
+            deposito_id INTEGER,
+            tipo TEXT CHECK(tipo IN ('ingreso', 'egreso', 'ajuste')),
+            cantidad REAL NOT NULL,
+            motivo TEXT,
+            comprobante_id INTEGER,
+            fecha DATETIME DEFAULT CURRENT_TIMESTAMP,
+            usuario_id INTEGER,
+            FOREIGN KEY (articulo_id) REFERENCES articulos(id),
+            FOREIGN KEY (deposito_id) REFERENCES depositos(id),
+            FOREIGN KEY (comprobante_id) REFERENCES comprobantes(id)
+        )""",
+        # Otros conceptos / percepciones de una factura (ej. Percepción IIBB)
+        """CREATE TABLE IF NOT EXISTS comprobante_otros_conceptos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            comprobante_id INTEGER NOT NULL,
+            detalle TEXT,
+            porcentaje REAL DEFAULT 0,
+            total REAL NOT NULL,
+            FOREIGN KEY (comprobante_id) REFERENCES comprobantes(id)
+        )""",
+        # Orden de pago (cabecera): imputa facturas con valores + retenciones [estilo Polaris]
+        """CREATE TABLE IF NOT EXISTS ordenes_pago (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            numero TEXT NOT NULL,
+            fecha DATE NOT NULL,
+            proveedor_id INTEGER NOT NULL,
+            periodo_contable TEXT,
+            total_imputado REAL DEFAULT 0,
+            total_valores REAL DEFAULT 0,
+            total_retenciones REAL DEFAULT 0,
+            total_a_pagar REAL DEFAULT 0,
+            observaciones TEXT,
+            comprobante_id INTEGER,
+            usuario_id INTEGER,
+            fecha_creacion DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (proveedor_id) REFERENCES proveedores(id),
+            FOREIGN KEY (comprobante_id) REFERENCES comprobantes(id)
+        )""",
+        # Facturas imputadas por una orden de pago (permite pago parcial)
+        """CREATE TABLE IF NOT EXISTS orden_pago_facturas (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            orden_pago_id INTEGER NOT NULL,
+            factura_id INTEGER NOT NULL,
+            monto_imputado REAL NOT NULL,
+            FOREIGN KEY (orden_pago_id) REFERENCES ordenes_pago(id),
+            FOREIGN KEY (factura_id) REFERENCES comprobantes(id)
+        )""",
+        # Valores de una orden de pago (cheque / eCheq / transferencia / efectivo)
+        """CREATE TABLE IF NOT EXISTS orden_pago_valores (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            orden_pago_id INTEGER NOT NULL,
+            tipo TEXT,
+            banco TEXT,
+            numero TEXT,
+            fecha_cobranza DATE,
+            monto REAL NOT NULL,
+            FOREIGN KEY (orden_pago_id) REFERENCES ordenes_pago(id)
+        )""",
+        # Retenciones impositivas de una orden de pago
+        """CREATE TABLE IF NOT EXISTS orden_pago_retenciones (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            orden_pago_id INTEGER NOT NULL,
+            tipo TEXT,
+            base REAL DEFAULT 0,
+            porcentaje REAL DEFAULT 0,
+            monto REAL NOT NULL,
+            FOREIGN KEY (orden_pago_id) REFERENCES ordenes_pago(id)
+        )"""
+    ]
+    for ddl in tablas_nuevas:
+        try:
+            cursor.execute(_sqlite_schema_to_pg(ddl) if IS_POSTGRES else ddl)
+            conn.commit()
+        except Exception as e:
+            print(f"Nota: No se pudo crear tabla nueva ({e})")
             conn.rollback()
 
     # Cargar catálogo inicial si aplica

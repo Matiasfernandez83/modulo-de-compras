@@ -334,111 +334,32 @@ async function saveOrden() {
     }
 }
 
+let ordenActual = null;
+
 async function viewOrden(id) {
     currentOrdenId = id;
-    
+
     try {
         const orden = await OrdenesCompraAPI.getById(id);
-        
+        ordenActual = orden;
+
         document.getElementById('detail-modal-title').textContent = `Orden de Compra ${orden.numero || '#' + orden.id}`;
-        
+
         const content = `
             <div class="orden-detail">
-                <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 30px; margin-bottom: 30px;">
-                    <div>
-                        <h4>Información General</h4>
-                        <p><strong>Número:</strong> ${orden.numero || '-'}</p>
-                        <p><strong>Estado:</strong> <span class="badge badge-${getEstadoClass(orden.estado)}">${orden.estado}</span></p>
-                        <p><strong>Fecha Emisión:</strong> ${formatDate(orden.fecha_emision)}</p>
-                        <p><strong>Fecha Entrega Estimada:</strong> ${formatDate(orden.fecha_entrega_estimada)}</p>
-                    </div>
-                    <div>
-                        <h4>Proveedor</h4>
-                        <p><strong>Nombre:</strong> ${orden.proveedor_nombre}</p>
-                        <p><strong>Forma de Pago:</strong> ${orden.forma_pago || '-'}</p>
-                        <p><strong>Plazo de Pago:</strong> ${orden.plazo_pago ? orden.plazo_pago + ' días' : '-'}</p>
-                        <p><strong>Tiempo de Entrega:</strong> ${orden.tiempo_entrega ? orden.tiempo_entrega + ' días' : '-'}</p>
-                    </div>
+                <div class="tabs-nav" id="oc-tabs" style="display:flex; flex-wrap:wrap; gap:4px; border-bottom:1px solid #eee; margin-bottom:16px;">
+                    <button class="tab-btn active" data-octab="comprobante" onclick="window.ordenesCompraModule.showOcTab('comprobante')">Comprobante</button>
+                    <button class="tab-btn" data-octab="pendientes" onclick="window.ordenesCompraModule.showOcTab('pendientes')">Pendientes</button>
+                    <button class="tab-btn" data-octab="saldos" onclick="window.ordenesCompraModule.showOcTab('saldos')">Saldos y pagos</button>
+                    <button class="tab-btn" data-octab="seguimiento" onclick="window.ordenesCompraModule.showOcTab('seguimiento')">Seguimiento completo</button>
                 </div>
-                
-                <h4>Items de la Orden</h4>
-                <table class="table">
-                    <thead>
-                        <tr>
-                            <th>Código</th>
-                            <th>Artículo</th>
-                            <th>Cantidad</th>
-                            <th>Precio Unitario</th>
-                            <th>Subtotal</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        ${orden.items?.map(item => `
-                            <tr>
-                                <td>${item.codigo_interno}</td>
-                                <td>${item.articulo_nombre}</td>
-                                <td>${item.cantidad}</td>
-                                <td>${formatCurrency(item.precio_unitario)}</td>
-                                <td>${formatCurrency(item.subtotal)}</td>
-                            </tr>
-                        `).join('') || '<tr><td colspan="5">No hay items</td></tr>'}
-                    </tbody>
-                </table>
-                
-                <div style="display: flex; justify-content: flex-end; gap: 30px; margin-top: 20px; padding: 20px; background: #f5f5f5; border-radius: 8px;">
-                    <div>
-                        <p style="margin: 0;"><strong>Subtotal:</strong></p>
-                        <p style="font-size: 18px; margin: 5px 0;">${formatCurrency(orden.subtotal)}</p>
-                    </div>
-                    <div>
-                        <p style="margin: 0;"><strong>IVA (21%):</strong></p>
-                        <p style="font-size: 18px; margin: 5px 0;">${formatCurrency(orden.iva)}</p>
-                    </div>
-                    <div>
-                        <p style="margin: 0;"><strong>Total:</strong></p>
-                        <p style="font-size: 22px; font-weight: bold; color: var(--primary-color); margin: 5px 0;">${formatCurrency(orden.total)}</p>
-                    </div>
-                </div>
-                
-                ${orden.comprobantes_relacionados && orden.comprobantes_relacionados.length > 0 ? `
-                    <div style="margin-top: 30px;">
-                        <h4>Trazabilidad - Comprobantes Relacionados</h4>
-                        <div class="trazabilidad-timeline">
-                            ${renderTrazabilidad(orden)}
-                        </div>
-                    </div>
-                ` : `
-                    <div style="margin-top: 30px;">
-                        <h4>Trazabilidad</h4>
-                        <p class="text-muted">No hay comprobantes relacionados aún</p>
-                        <div class="trazabilidad-flow">
-                            <div class="trazabilidad-step active">
-                                <div class="step-icon">📋</div>
-                                <div class="step-label">Orden de Compra</div>
-                            </div>
-                            <div class="trazabilidad-arrow">→</div>
-                            <div class="trazabilidad-step">
-                                <div class="step-icon">📦</div>
-                                <div class="step-label">Recepción</div>
-                            </div>
-                            <div class="trazabilidad-arrow">→</div>
-                            <div class="trazabilidad-step">
-                                <div class="step-icon">🧾</div>
-                                <div class="step-label">Factura</div>
-                            </div>
-                            <div class="trazabilidad-arrow">→</div>
-                            <div class="trazabilidad-step">
-                                <div class="step-icon">💰</div>
-                                <div class="step-label">Pago</div>
-                            </div>
-                        </div>
-                    </div>
-                `}
+                <div id="oc-tab-content"></div>
             </div>
         `;
-        
+
         document.getElementById('orden-detail-content').innerHTML = content;
-        
+        showOcTab('comprobante');
+
         let footerBtns = '';
         if (orden.estado === 'abierta') {
             footerBtns += `<button class="btn btn-success" onclick="window.ordenesCompraModule.cambiarEstado(${orden.id}, 'confirmada')">✔ Confirmar Orden</button>`;
@@ -465,37 +386,106 @@ function closeDetailModal() {
     currentOrdenId = null;
 }
 
-function renderTrazabilidad(orden) {
-    const comprobantes = orden.comprobantes_relacionados || [];
-    
-    const tipos = {
-        'recepcion': { icon: '📦', label: 'Recepción' },
-        'factura': { icon: '🧾', label: 'Factura' },
-        'pago': { icon: '💰', label: 'Pago' }
-    };
-    
-    return `
-        <table class="table">
-            <thead>
-                <tr>
-                    <th>Tipo</th>
-                    <th>Número</th>
-                    <th>Fecha</th>
-                    <th>Relación</th>
-                </tr>
-            </thead>
-            <tbody>
-                ${comprobantes.map(c => `
-                    <tr>
-                        <td>${tipos[c.tipo]?.icon || '📄'} ${tipos[c.tipo]?.label || c.tipo}</td>
-                        <td>${c.numero}</td>
-                        <td>${formatDate(c.fecha_emision)}</td>
-                        <td>${c.tipo_relacion}</td>
-                    </tr>
-                `).join('')}
-            </tbody>
-        </table>
-    `;
+async function showOcTab(tab) {
+    document.querySelectorAll('#oc-tabs .tab-btn').forEach(b =>
+        b.classList.toggle('active', b.dataset.octab === tab));
+    const cont = document.getElementById('oc-tab-content');
+    if (!cont || !ordenActual) return;
+    const o = ordenActual;
+
+    if (tab === 'comprobante') {
+        const t = o.totales || {};
+        cont.innerHTML = `
+            <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:16px 24px; margin-bottom:20px;">
+                <div><label>Proveedor</label><p>${o.proveedor_nombre || '-'}</p></div>
+                <div><label>Estado</label><p><span class="badge badge-${getEstadoClass(o.estado)}">${o.estado}</span></p></div>
+                <div><label>Emisión</label><p>${formatDate(o.fecha_emision)}</p></div>
+                <div><label>Depósito</label><p>${o.deposito_nombre || '-'}${o.deposito_direccion ? `<br><small class="text-muted">${o.deposito_direccion}</small>` : ''}</p></div>
+                <div><label>Entrega</label><p>${formatDate(o.fecha_entrega_estimada)}</p></div>
+                <div><label>Forma de pago</label><p>${o.forma_pago || '-'}</p></div>
+                <div><label>Competencia asociada</label><p>${o.competencia ? (o.competencia.nombre || ('#' + o.competencia.id)) : '-'}</p></div>
+                <div><label>Lista de precios</label><p>${o.lista_precios ? `${o.lista_precios.nombre}${o.lista_precios.fecha_vigencia ? ` (vig. ${formatDate(o.lista_precios.fecha_vigencia)})` : ''}` : '-'}</p></div>
+                <div><label>Código interno</label><p>${o.codigo_interno || '-'}</p></div>
+                <div><label>1er vencimiento</label><p>${formatDate(o.primer_vencimiento)}</p></div>
+                <div><label>2do vencimiento</label><p>${formatDate(o.segundo_vencimiento)}</p></div>
+                <div style="grid-column:1/-1;"><label>Comprobantes asociados</label><p>${(o.comprobantes_relacionados || []).map(c => `${c.tipo} ${c.numero}`).join(' · ') || '-'}</p></div>
+            </div>
+            <table class="table">
+                <thead><tr><th>Código</th><th>Descripción</th><th>Cód. ext.</th><th>Cantidad</th><th>Presentación</th><th>Precio</th><th>Impuesto</th><th>Descuento</th><th>Total</th></tr></thead>
+                <tbody>
+                    ${(o.items || []).map(it => `
+                        <tr>
+                            <td>${it.codigo_interno || '-'}</td>
+                            <td>${it.articulo_nombre || ''}</td>
+                            <td>${it.codigo_externo || '-'}</td>
+                            <td>${it.cantidad}</td>
+                            <td>${it.presentacion || '-'}</td>
+                            <td>${formatCurrency(it.precio_unitario)}</td>
+                            <td>${(it.impuesto_porcentaje || 0)}%</td>
+                            <td>${(it.descuento_porcentaje || 0)}%</td>
+                            <td>${formatCurrency(it.total_renglon)}</td>
+                        </tr>`).join('') || '<tr><td colspan="9">Sin renglones</td></tr>'}
+                </tbody>
+            </table>
+            ${o.observaciones ? `<p style="margin-top:12px;"><strong>Observaciones:</strong> ${o.observaciones}</p>` : ''}
+            <div style="display:flex; justify-content:flex-end; gap:30px; margin-top:16px; padding:16px; background:#f5f5f5; border-radius:8px;">
+                <div><p style="margin:0;"><strong>Neto c/desc.:</strong></p><p>${formatCurrency(t.neto_con_descuentos ?? o.subtotal)}</p></div>
+                <div><p style="margin:0;"><strong>IVA:</strong></p><p>${formatCurrency(t.iva ?? o.iva)}</p></div>
+                <div><p style="margin:0;"><strong>Subtotal:</strong></p><p>${formatCurrency(t.subtotal ?? o.total)}</p></div>
+                <div><p style="margin:0;"><strong>TOTAL:</strong></p><p style="font-size:20px; font-weight:bold; color:var(--primary-color);">${formatCurrency(t.total ?? o.total)}</p></div>
+            </div>`;
+        return;
+    }
+
+    cont.innerHTML = '<div class="flex-center" style="padding:30px;"><div class="spinner"></div></div>';
+
+    if (tab === 'pendientes') {
+        const d = await OrdenesCompraAPI.getPendientes(o.id);
+        cont.innerHTML = `
+            <table class="table">
+                <thead><tr><th>Código</th><th>Item</th><th>Original</th><th>Imputado</th><th>Pendiente</th><th>Estado</th><th>Comprobantes</th></tr></thead>
+                <tbody>
+                    ${(d.items || []).map(f => `
+                        <tr>
+                            <td>${f.codigo || '-'}</td><td>${f.item || ''}</td>
+                            <td>${f.original}</td><td>${f.imputado}</td><td>${f.pendiente}</td>
+                            <td><span class="badge badge-${f.estado === 'OK' ? 'success' : 'warning'}">${f.estado}</span></td>
+                            <td>${(f.comprobantes || []).join(', ') || '-'}</td>
+                        </tr>`).join('') || '<tr><td colspan="7">Sin renglones</td></tr>'}
+                </tbody>
+            </table>`;
+        return;
+    }
+
+    if (tab === 'saldos') {
+        const d = await OrdenesCompraAPI.getSaldosPagos(o.id);
+        cont.innerHTML = `
+            <table class="table">
+                <thead><tr><th>Fecha</th><th>Comprobante</th><th>Monto</th></tr></thead>
+                <tbody>
+                    ${(d.items || []).map(f => `<tr><td>${formatDate(f.fecha)}</td><td>${f.comprobante}</td><td>${formatCurrency(f.monto)}</td></tr>`).join('')}
+                </tbody>
+                <tfoot><tr><th colspan="2" style="text-align:right;">Saldo</th><th>${formatCurrency(d.saldo)}</th></tr></tfoot>
+            </table>`;
+        return;
+    }
+
+    if (tab === 'seguimiento') {
+        const d = await OrdenesCompraAPI.getSeguimiento(o.id);
+        const icon = { orden_compra: '📋', parte_recepcion: '📦', factura: '🧾', pago: '💰', nota_credito: '↩️' };
+        cont.innerHTML = `
+            <div style="display:flex; align-items:center; flex-wrap:wrap; gap:8px;">
+                ${(d.nodos || []).map((n, i) => `
+                    ${i > 0 ? '<span style="color:#999; font-size:20px;">→</span>' : ''}
+                    <div style="border:2px solid ${n.actual ? 'var(--primary-color)' : '#ddd'}; border-radius:8px; padding:10px 14px; text-align:center; min-width:120px;">
+                        <div style="font-size:22px;">${icon[n.tipo] || '📄'}</div>
+                        <div style="font-weight:bold; font-size:13px;">${n.tipo.replace('_', ' ')}</div>
+                        <div style="font-size:12px; color:#666;">${n.numero}</div>
+                        <div style="font-size:11px; color:#999;">${formatDate(n.fecha)}</div>
+                    </div>`).join('')}
+            </div>`;
+        return;
+    }
 }
 
 async function exportOrden(id) {
@@ -590,6 +580,7 @@ window.ordenesCompraModule = {
     addItem,
     removeItem,
     viewOrden,
+    showOcTab,
     closeDetailModal,
     exportOrden,
     cambiarEstado,

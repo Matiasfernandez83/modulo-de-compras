@@ -56,30 +56,175 @@ def get_orden_compra(id):
         return jsonify({'error': 'Orden de compra no encontrada'}), 404
     
     orden_dict = dict(orden)
-    
-    # Obtener items
+
+    # Depósito con dirección (cabecera estilo Polaris)
+    if orden_dict.get('deposito_id'):
+        dep = cursor.execute("SELECT nombre, direccion FROM depositos WHERE id = ?",
+                             (orden_dict['deposito_id'],)).fetchone()
+        if dep:
+            orden_dict['deposito_direccion'] = dep['direccion']
+
+    # Lista de precios usada (trazabilidad)
+    if orden_dict.get('lista_precios_id'):
+        lp = cursor.execute(
+            "SELECT nombre, fecha_vigencia FROM listas_precios WHERE id = ?",
+            (orden_dict['lista_precios_id'],)).fetchone()
+        if lp:
+            orden_dict['lista_precios'] = dict(lp)
+
+    # Competencia asociada
+    if orden_dict.get('competencia_id'):
+        comp = cursor.execute(
+            "SELECT id, nombre FROM competencias WHERE id = ?",
+            (orden_dict['competencia_id'],)).fetchone()
+        if comp:
+            orden_dict['competencia'] = dict(comp)
+
+    # Items con código externo del proveedor, IVA y total de renglón
     cursor.execute("""
-        SELECT ci.*, a.codigo_interno, a.nombre as articulo_nombre
+        SELECT ci.*, a.codigo_interno, a.nombre as articulo_nombre,
+               a.unidad_medida,
+               (SELECT codigo_proveedor FROM mapeo_codigos_proveedor m
+                 WHERE m.articulo_id = ci.articulo_id AND m.proveedor_id = ?
+                 LIMIT 1) as codigo_externo
         FROM comprobante_items ci
         JOIN articulos a ON ci.articulo_id = a.id
         WHERE ci.comprobante_id = ?
-    """, (id,))
-    
-    orden_dict['items'] = [dict(row) for row in cursor.fetchall()]
-    
-    # Obtener comprobantes relacionados
+    """, (orden_dict.get('proveedor_id'), id))
+    items = [dict(row) for row in cursor.fetchall()]
+    for it in items:
+        precio = float(it.get('precio_unitario') or 0)
+        cant = float(it.get('cantidad') or 0)
+        desc = float(it.get('descuento_porcentaje') or 0) / 100.0
+        it['total_renglon'] = round(precio * cant * (1 - desc), 2)
+    orden_dict['items'] = items
+
+    # Totales estilo Polaris
+    from services.oc_fidelidad import calcular_totales
+    orden_dict['totales'] = calcular_totales(items)
+
+    # Comprobantes asociados (ambos sentidos)
     cursor.execute("""
         SELECT cr.tipo_relacion, c2.id, c2.tipo, c2.numero, c2.fecha_emision
         FROM comprobantes_relaciones cr
         JOIN comprobantes c2 ON cr.comprobante_destino_id = c2.id
         WHERE cr.comprobante_origen_id = ?
-    """, (id,))
-    
+        UNION
+        SELECT cr.tipo_relacion, c1.id, c1.tipo, c1.numero, c1.fecha_emision
+        FROM comprobantes_relaciones cr
+        JOIN comprobantes c1 ON cr.comprobante_origen_id = c1.id
+        WHERE cr.comprobante_destino_id = ?
+    """, (id, id))
     orden_dict['comprobantes_relacionados'] = [dict(row) for row in cursor.fetchall()]
-    
+
     conn.close()
-    
+
     return jsonify(orden_dict), 200
+
+
+def _recibido_por_articulo(cursor, oc_id):
+    """Cantidad recibida por artículo, sumando los partes de recepción vinculados a la OC."""
+    cursor.execute("""
+        SELECT ci.articulo_id, SUM(ci.cantidad) as recibido
+        FROM comprobantes_relaciones cr
+        JOIN comprobantes rec ON (rec.id = cr.comprobante_destino_id OR rec.id = cr.comprobante_origen_id)
+        JOIN comprobante_items ci ON ci.comprobante_id = rec.id
+        WHERE rec.tipo = 'parte_recepcion'
+          AND (cr.comprobante_origen_id = ? OR cr.comprobante_destino_id = ?)
+        GROUP BY ci.articulo_id
+    """, (oc_id, oc_id))
+    return {row['articulo_id']: row['recibido'] for row in cursor.fetchall()}
+
+
+@ordenes_compra_bp.route('/<int:id>/pendientes', methods=['GET'])
+@login_required
+def get_pendientes_oc(id):
+    """Pendientes por renglón: original / imputado / pendiente / estado / recepciones."""
+    from services.oc_fidelidad import calcular_pendientes
+    conn = get_db()
+    cursor = conn.cursor()
+    oc = cursor.execute("SELECT id FROM comprobantes WHERE id = ? AND tipo = 'orden_compra'", (id,)).fetchone()
+    if not oc:
+        conn.close()
+        return jsonify({'error': 'Orden de compra no encontrada'}), 404
+
+    cursor.execute("""
+        SELECT ci.articulo_id, a.codigo_interno as codigo, a.nombre as item, ci.cantidad
+        FROM comprobante_items ci JOIN articulos a ON ci.articulo_id = a.id
+        WHERE ci.comprobante_id = ?
+    """, (id,))
+    oc_items = [dict(r) for r in cursor.fetchall()]
+    recibido = _recibido_por_articulo(cursor, id)
+
+    # Números de los partes de recepción vinculados
+    cursor.execute("""
+        SELECT DISTINCT rec.numero FROM comprobantes_relaciones cr
+        JOIN comprobantes rec ON (rec.id = cr.comprobante_destino_id OR rec.id = cr.comprobante_origen_id)
+        WHERE rec.tipo = 'parte_recepcion'
+          AND (cr.comprobante_origen_id = ? OR cr.comprobante_destino_id = ?)
+    """, (id, id))
+    recepciones = [r['numero'] for r in cursor.fetchall()]
+    conn.close()
+
+    filas = calcular_pendientes(oc_items, recibido)
+    for f in filas:
+        f['comprobantes'] = recepciones if f['imputado'] > 0 else []
+    return jsonify({'items': filas, 'recepciones': recepciones}), 200
+
+
+@ordenes_compra_bp.route('/<int:id>/saldos-pagos', methods=['GET'])
+@login_required
+def get_saldos_pagos_oc(id):
+    """Saldos y pagos: el comprobante y los pagos vinculados."""
+    conn = get_db()
+    cursor = conn.cursor()
+    oc = cursor.execute("""
+        SELECT id, numero, fecha_emision, total FROM comprobantes
+        WHERE id = ? AND tipo = 'orden_compra'
+    """, (id,)).fetchone()
+    if not oc:
+        conn.close()
+        return jsonify({'error': 'Orden de compra no encontrada'}), 404
+
+    filas = [{'fecha': oc['fecha_emision'], 'comprobante': f"Orden de compra {oc['numero']}",
+              'monto': oc['total']}]
+    # Pagos vinculados (comprobantes tipo 'pago' relacionados)
+    cursor.execute("""
+        SELECT p.fecha_emision, p.numero, p.total
+        FROM comprobantes_relaciones cr
+        JOIN comprobantes p ON (p.id = cr.comprobante_origen_id OR p.id = cr.comprobante_destino_id)
+        WHERE p.tipo = 'pago'
+          AND (cr.comprobante_origen_id = ? OR cr.comprobante_destino_id = ?)
+    """, (id, id))
+    for r in cursor.fetchall():
+        filas.append({'fecha': r['fecha_emision'], 'comprobante': f"Pago {r['numero']}",
+                      'monto': -(r['total'] or 0)})
+    conn.close()
+    saldo = round(sum(f['monto'] for f in filas), 2)
+    return jsonify({'items': filas, 'saldo': saldo}), 200
+
+
+@ordenes_compra_bp.route('/<int:id>/seguimiento', methods=['GET'])
+@login_required
+def get_seguimiento_oc(id):
+    """Seguimiento completo: circuito de comprobantes vinculados a la OC."""
+    from services.oc_fidelidad import construir_seguimiento
+    conn = get_db()
+    cursor = conn.cursor()
+    oc = cursor.execute("SELECT id FROM comprobantes WHERE id = ? AND tipo = 'orden_compra'", (id,)).fetchone()
+    if not oc:
+        conn.close()
+        return jsonify({'error': 'Orden de compra no encontrada'}), 404
+
+    cursor.execute("SELECT id, tipo, numero, fecha_emision as fecha FROM comprobantes")
+    nodos = {r['id']: dict(r) for r in cursor.fetchall()}
+    cursor.execute("""
+        SELECT comprobante_origen_id as origen, comprobante_destino_id as destino, tipo_relacion as tipo
+        FROM comprobantes_relaciones
+    """)
+    relaciones = [dict(r) for r in cursor.fetchall()]
+    conn.close()
+    return jsonify(construir_seguimiento(id, nodos, relaciones)), 200
 
 @ordenes_compra_bp.route('', methods=['POST'])
 @require_permission('ordenes_compra', 'crear')
@@ -281,15 +426,35 @@ def recepcionar_orden_compra(id):
     ))
     rec_id = cursor.lastrowid
 
-    # Copiar items
+    # Copiar items y actualizar stock (ingreso por recepción)
     cursor.execute("SELECT * FROM comprobante_items WHERE comprobante_id = ?", (id,))
     items = cursor.fetchall()
+    deposito_id = orden['deposito_id']
     for item in items:
         cursor.execute("""
             INSERT INTO comprobante_items
             (comprobante_id, articulo_id, cantidad, precio_unitario, subtotal)
             VALUES (?, ?, ?, ?, ?)
         """, (rec_id, item['articulo_id'], item['cantidad'], item['precio_unitario'], item['subtotal']))
+
+        aid = item['articulo_id']
+        cant = item['cantidad'] or 0
+        # Stock a nivel artículo
+        cursor.execute("""
+            INSERT INTO stock (articulo_id, cantidad) VALUES (?, ?)
+            ON CONFLICT(articulo_id) DO UPDATE SET cantidad = cantidad + ?
+        """, (aid, cant, cant))
+        # Stock por depósito (si hay depósito)
+        if deposito_id:
+            cursor.execute("""
+                INSERT INTO stock_por_deposito (articulo_id, deposito_id, cantidad) VALUES (?, ?, ?)
+                ON CONFLICT(articulo_id, deposito_id) DO UPDATE SET cantidad = cantidad + ?
+            """, (aid, deposito_id, cant, cant))
+        # Movimiento de ingreso
+        cursor.execute("""
+            INSERT INTO stock_movimientos (articulo_id, deposito_id, tipo, cantidad, motivo, comprobante_id, usuario_id)
+            VALUES (?, ?, 'ingreso', ?, ?, ?, ?)
+        """, (aid, deposito_id, cant, f'Recepción {numero_rec}', rec_id, current_user_id))
 
     # Vincular en comprobantes_relaciones
     cursor.execute("""
