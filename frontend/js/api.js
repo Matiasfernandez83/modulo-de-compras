@@ -176,7 +176,21 @@ export const OrdenesCompraAPI = {
     getById: (id) => API.get(`/ordenes-compra/${id}`),
     create: (data) => API.post('/ordenes-compra', data),
     updateEstado: (id, estado) => API.put(`/ordenes-compra/${id}/estado`, { estado }),
-    recepcionar: (id) => API.post(`/ordenes-compra/${id}/recepcionar`, {})
+    recepcionar: (id) => API.post(`/ordenes-compra/${id}/recepcionar`, {}),
+    getPendientes: (id) => API.get(`/ordenes-compra/${id}/pendientes`),
+    getSaldosPagos: (id) => API.get(`/ordenes-compra/${id}/saldos-pagos`),
+    getSeguimiento: (id) => API.get(`/ordenes-compra/${id}/seguimiento`)
+};
+
+export const RequisicionesAPI = {
+    getAll: () => API.get('/requisiciones'),
+    getById: (id) => API.get(`/requisiciones/${id}`)
+};
+
+export const StockAPI = {
+    porDeposito: () => API.get('/stock/por-deposito'),
+    movimientos: () => API.get('/stock/movimientos'),
+    proyectado: () => API.get('/stock/proyectado')
 };
 
 export const ProductosAPI = {

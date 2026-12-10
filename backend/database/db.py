@@ -92,7 +92,13 @@ def init_database():
         ('planificaciones', 'cantidad_unidades', 'REAL DEFAULT 1'),
         # Taller que consume (equivale al "comedor" de Polaris): Fabricación / Mantenimiento
         ('planificaciones', 'taller', 'TEXT'),
-        ('competencias', 'taller', 'TEXT')
+        ('competencias', 'taller', 'TEXT'),
+        # Fecha de entrega de la requisición (para desplegar la demanda por fecha, como Polaris)
+        ('planificaciones', 'fecha_entrega', 'DATE'),
+        # Punto de pedido del artículo (reposición de stock, estilo Polaris)
+        ('articulos', 'punto_pedido', 'REAL DEFAULT 0'),
+        # Lista de precios con la que se armó la OC/factura (trazabilidad, estilo Polaris)
+        ('comprobantes', 'lista_precios_id', 'INTEGER')
     ]
     for tabla, columna, definicion in migraciones:
         try:
@@ -100,6 +106,32 @@ def init_database():
             conn.commit()
         except Exception as e:
             print(f"Nota: No se pudo agregar la columna {tabla}.{columna} ({e})")
+            conn.rollback()
+
+    # Tablas nuevas idempotentes (aditivas) para bases ya creadas
+    tablas_nuevas = [
+        # Movimientos de stock (ingresos por recepción, egresos por consumo de fabricación)
+        """CREATE TABLE IF NOT EXISTS stock_movimientos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            articulo_id INTEGER NOT NULL,
+            deposito_id INTEGER,
+            tipo TEXT CHECK(tipo IN ('ingreso', 'egreso', 'ajuste')),
+            cantidad REAL NOT NULL,
+            motivo TEXT,
+            comprobante_id INTEGER,
+            fecha DATETIME DEFAULT CURRENT_TIMESTAMP,
+            usuario_id INTEGER,
+            FOREIGN KEY (articulo_id) REFERENCES articulos(id),
+            FOREIGN KEY (deposito_id) REFERENCES depositos(id),
+            FOREIGN KEY (comprobante_id) REFERENCES comprobantes(id)
+        )"""
+    ]
+    for ddl in tablas_nuevas:
+        try:
+            cursor.execute(_sqlite_schema_to_pg(ddl) if IS_POSTGRES else ddl)
+            conn.commit()
+        except Exception as e:
+            print(f"Nota: No se pudo crear tabla nueva ({e})")
             conn.rollback()
 
     # Cargar catálogo inicial si aplica

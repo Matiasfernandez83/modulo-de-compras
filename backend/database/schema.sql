@@ -400,3 +400,19 @@ CREATE INDEX IF NOT EXISTS idx_competencia_items_competencia ON competencia_item
 CREATE INDEX IF NOT EXISTS idx_competencia_proveedores_comp ON competencia_proveedores(competencia_id);
 CREATE INDEX IF NOT EXISTS idx_planificacion_items_plan ON planificacion_items(planificacion_id);
 CREATE INDEX IF NOT EXISTS idx_sesiones_usuario ON sesiones_usuario(usuario_id);
+
+-- Movimientos de stock (ingresos por recepción, egresos por consumo de fabricación) [estilo Polaris]
+CREATE TABLE IF NOT EXISTS stock_movimientos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    articulo_id INTEGER NOT NULL,
+    deposito_id INTEGER,
+    tipo TEXT CHECK(tipo IN ('ingreso', 'egreso', 'ajuste')),
+    cantidad REAL NOT NULL,
+    motivo TEXT,
+    comprobante_id INTEGER,
+    fecha DATETIME DEFAULT CURRENT_TIMESTAMP,
+    usuario_id INTEGER,
+    FOREIGN KEY (articulo_id) REFERENCES articulos(id),
+    FOREIGN KEY (deposito_id) REFERENCES depositos(id),
+    FOREIGN KEY (comprobante_id) REFERENCES comprobantes(id)
+);
