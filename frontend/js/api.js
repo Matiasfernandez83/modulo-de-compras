@@ -193,6 +193,24 @@ export const StockAPI = {
     proyectado: () => API.get('/stock/proyectado')
 };
 
+export const FacturasAPI = {
+    getAll: () => API.get('/facturas'),
+    getById: (id) => API.get(`/facturas/${id}`),
+    create: (data) => API.post('/facturas', data),
+    desdeRecepcion: (recId, data) => API.post(`/facturas/desde-recepcion/${recId}`, data || {})
+};
+
+export const PagosAPI = {
+    getAll: () => API.get('/pagos'),
+    getById: (id) => API.get(`/pagos/${id}`),
+    facturasPendientes: (proveedorId) => API.get(`/pagos/facturas-pendientes/${proveedorId}`),
+    create: (data) => API.post('/pagos', data)
+};
+
+export const CuentaCorrienteAPI = {
+    getByProveedor: (proveedorId) => API.get(`/cuenta-corriente/${proveedorId}`)
+};
+
 export const ProductosAPI = {
     getAll: () => API.get('/productos'),
     getById: (id) => API.get(`/productos/${id}`),

@@ -10,6 +10,9 @@ import { initCompetencia } from './modules/competencia.js';
 import { initOrdenesCompra } from './modules/ordenes_compra.js';
 import { initRequisiciones } from './modules/requisiciones.js';
 import { initStock } from './modules/stock.js';
+import { initFacturas } from './modules/facturas.js';
+import { initPagos } from './modules/pagos.js';
+import { initCuentaCorriente } from './modules/cuenta_corriente.js';
 import { initUsuarios } from './modules/usuarios.js';
 import { initNotifications } from './modules/notifications.js';
 
@@ -147,6 +150,9 @@ async function loadModule(moduleName) {
         'ordenes-compra': 'Órdenes de Compra',
         'requisiciones': 'Requisiciones',
         'stock': 'Stock',
+        'facturas': 'Facturas',
+        'pagos': 'Órdenes de Pago',
+        'cuenta-corriente': 'Cuenta Corriente',
         'usuarios': 'Usuarios'
     };
     
@@ -183,6 +189,15 @@ async function loadModule(moduleName) {
                 break;
             case 'stock':
                 await initStock();
+                break;
+            case 'facturas':
+                await initFacturas();
+                break;
+            case 'pagos':
+                await initPagos();
+                break;
+            case 'cuenta-corriente':
+                await initCuentaCorriente();
                 break;
             case 'usuarios':
                 await initUsuarios();
