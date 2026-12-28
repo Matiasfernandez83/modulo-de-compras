@@ -128,6 +128,7 @@ def get_articulos():
     }
     sort_col = sort_field_map.get(sort, 'a.nombre')
     order_dir = 'DESC' if str(order).lower() == 'desc' else 'ASC'
+    # sort_col sale de sort_field_map (allowlist) y order_dir solo es ASC/DESC: sin inyeccion (Semgrep falso positivo)
     order_sql = f"ORDER BY {sort_col} {order_dir}"
 
     is_paginated = ('page' in request.args) or ('per_page' in request.args)
