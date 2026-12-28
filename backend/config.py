@@ -37,3 +37,8 @@ class Config:
 
     # Exports
     EXPORT_FOLDER = 'exports'
+
+
+# En producción no se permite la clave de desarrollo por defecto
+if IS_PRODUCTION and os.getenv('SECRET_KEY', '') in ('', 'dev-secret-key-change-in-production'):
+    raise RuntimeError('SECRET_KEY no configurada en producción (seteala como variable de entorno en Render)')
