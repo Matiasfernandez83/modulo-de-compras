@@ -3,6 +3,13 @@ import pandas as pd
 from services.numeros import numero_ar
 from pathlib import Path
 
+
+def _normalizar_columnas(df):
+    """Encabezados sin espacios, en minúsculas y sin tildes (ej. 'Código Proveedor' -> 'codigo proveedor')."""
+    df.columns = (df.columns.str.strip().str.lower()
+                  .str.normalize('NFKD').str.encode('ascii', 'ignore').str.decode('ascii'))
+    return df
+
 def parse_articulos_excel(file_path):
     """
     Parsea un archivo Excel con artículos.
@@ -38,7 +45,7 @@ def parse_articulos_excel(file_path):
             }
         
         # Normalizar nombres de columnas
-        df.columns = df.columns.str.strip().str.lower()
+        df = _normalizar_columnas(df)
         
         # Mapeo de posibles nombres de columnas
         column_map = {
@@ -129,7 +136,7 @@ def parse_proveedores_excel(file_path):
     """
     try:
         df = pd.read_excel(file_path)
-        df.columns = df.columns.str.strip().str.lower()
+        df = _normalizar_columnas(df)
         
         column_map = {
             'nombre': ['nombre', 'name', 'proveedor', 'razon_social'],
@@ -184,7 +191,7 @@ def parse_lista_precios_excel(file_path, proveedor_id):
     """
     try:
         df = pd.read_excel(file_path)
-        df.columns = df.columns.str.strip().str.lower()
+        df = _normalizar_columnas(df)
         
         column_map = {
             'codigo_proveedor': ['codigo_proveedor', 'codigo proveedor', 'cod_prov'],
