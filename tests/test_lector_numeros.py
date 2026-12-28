@@ -43,3 +43,20 @@ def test_lista_precios_excel_casos_raros():
     # Las 3 filas con código se parsean (antes se descartaban por el formato)
     assert precios == [1234.56, 123.5, -1000.0], precios
     assert r['total'] == 3
+
+
+def test_lista_precios_excel_encabezados_con_tilde():
+    wb = openpyxl.Workbook(); ws = wb.active
+    ws.append([chr(67)+chr(243)+"digo Proveedor", "C"+chr(243)+"digo Interno", "Art"+chr(237)+"culo", "Precio", "IVA", "Descuento"])
+    ws.append(["P1", "A1", "Ca"+chr(241)+"o", "1.234,56", "21", "5"])
+    ws.append(["P2", "A2", "Chapa", "500,00", "21", "0"])
+    fd, path = tempfile.mkstemp(suffix=".xlsx"); os.close(fd)
+    wb.save(path)
+    try:
+        r = parse_lista_precios_excel(path, proveedor_id=1)
+    finally:
+        os.unlink(path)
+    assert r["success"], r
+    assert r["total"] == 2, r
+    assert [round(i["precio_bruto"], 2) for i in r["items"]] == [1234.56, 500.0]
+    assert r["items"][0]["codigo_interno"] == "A1"
