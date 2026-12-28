@@ -7,7 +7,8 @@ _backend_dir = os.path.dirname(os.path.abspath(__file__))
 if _backend_dir not in sys.path:
     sys.path.insert(0, _backend_dir)
 
-from flask import Flask, jsonify, send_from_directory
+from datetime import datetime, timezone, timedelta
+from flask import Flask, jsonify, send_from_directory, request, session
 from flask_bcrypt import Bcrypt
 from flask_cors import CORS
 from werkzeug.exceptions import HTTPException
@@ -83,6 +84,51 @@ def create_app():
     @app.route('/api/health')
     def health():
         return {'status': 'ok', 'message': 'API funcionando correctamente'}
+
+    # Cerrar la sesión tras 30 min de inactividad (se renueva con cada request)
+    @app.before_request
+    def _idle_timeout():
+        if not session.get('user_id'):
+            return
+        now = datetime.now(timezone.utc)
+        last = session.get('last_activity')
+        if last:
+            try:
+                if now - datetime.fromisoformat(last) > timedelta(minutes=30):
+                    session.clear()
+                    return jsonify({'error': 'Sesión expirada por inactividad'}), 401
+            except ValueError:
+                pass
+        session['last_activity'] = now.isoformat()
+
+    # Encabezados de seguridad (setdefault para no pisar los propios, p.ej. de PDF)
+    @app.after_request
+    def _security_headers(resp):
+        resp.headers.setdefault('X-Content-Type-Options', 'nosniff')
+        resp.headers.setdefault('X-Frame-Options', 'DENY')
+        resp.headers.setdefault('Referrer-Policy', 'same-origin')
+        resp.headers.setdefault('Permissions-Policy', 'camera=(), microphone=(), geolocation=()')
+        resp.headers.setdefault('X-Permitted-Cross-Domain-Policies', 'none')
+        resp.headers.setdefault('Content-Security-Policy',
+            "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; "
+            "style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
+            "frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
+        if app.config.get('SESSION_COOKIE_SECURE'):
+            resp.headers.setdefault('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
+        if session.get('user_id') and request.path.startswith('/api/'):
+            resp.headers.setdefault('Cache-Control', 'no-store')
+        return resp
+
+    # /salud: 200 si la app y la base responden (para healthCheckPath de Render)
+    @app.route('/salud')
+    def salud():
+        try:
+            from database.db import get_db
+            conn = get_db(); conn.cursor().execute('SELECT 1'); conn.close()
+        except Exception:
+            app.logger.exception('Healthcheck DB falló')
+            return jsonify({'status': 'error'}), 503
+        return jsonify({'status': 'ok'}), 200
 
     # Errores no controlados: responder JSON en lugar de HTML de Flask
     @app.errorhandler(Exception)

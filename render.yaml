@@ -5,6 +5,7 @@ services:
     rootDir: backend
     buildCommand: pip install -r ../requirements.txt && python -c "import sys; sys.path.insert(0, '.'); from database.db import init_database; init_database()"
     startCommand: gunicorn wsgi:app --bind 0.0.0.0:$PORT --workers 2 --timeout 120
+    healthCheckPath: /salud
     envVars:
       - key: SECRET_KEY
         generateValue: true
