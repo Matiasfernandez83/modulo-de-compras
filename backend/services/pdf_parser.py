@@ -5,6 +5,7 @@ except ImportError:
     PDFPLUMBER_OK = False
 import re
 from pathlib import Path
+from services.numeros import numero_ar
 
 def parse_pdf_lista_precios(file_path):
     """
@@ -54,27 +55,15 @@ def parse_pdf_lista_precios(file_path):
                                 
                                 # Intentar extraer precio
                                 if len(row) > 2 and row[2]:
-                                    precio_str = str(row[2]).replace('$', '').replace(',', '.').strip()
-                                    try:
-                                        item['precio_bruto'] = float(precio_str)
-                                    except:
-                                        pass
+                                    item['precio_bruto'] = numero_ar(row[2])
                                 
                                 # Intentar extraer IVA
                                 if len(row) > 3 and row[3]:
-                                    iva_str = str(row[3]).replace('%', '').strip()
-                                    try:
-                                        item['iva_porcentaje'] = float(iva_str)
-                                    except:
-                                        pass
+                                    item['iva_porcentaje'] = numero_ar(row[3], 21)
                                 
                                 # Intentar extraer descuento
                                 if len(row) > 4 and row[4]:
-                                    desc_str = str(row[4]).replace('%', '').strip()
-                                    try:
-                                        item['descuento_porcentaje'] = float(desc_str)
-                                    except:
-                                        pass
+                                    item['descuento_porcentaje'] = numero_ar(row[4])
                                 
                                 # Solo agregar si tiene código o nombre
                                 if item['codigo_proveedor'] or item['ingrediente']:

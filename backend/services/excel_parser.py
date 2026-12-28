@@ -1,5 +1,6 @@
 import openpyxl
 import pandas as pd
+from services.numeros import numero_ar
 from pathlib import Path
 
 def parse_articulos_excel(file_path):
@@ -204,9 +205,9 @@ def parse_lista_precios_excel(file_path, proveedor_id):
         items = []
         for _, row in df.iterrows():
             try:
-                precio_bruto = float(row.get(real_columns.get('precio', ''), 0))
-                iva = float(row.get(real_columns.get('iva', ''), 21))
-                descuento = float(row.get(real_columns.get('descuento', ''), 0))
+                precio_bruto = numero_ar(row.get(real_columns.get('precio', ''), 0))
+                iva = numero_ar(row.get(real_columns.get('iva', ''), 21), 21)
+                descuento = numero_ar(row.get(real_columns.get('descuento', ''), 0))
                 
                 item = {
                     'codigo_proveedor': str(row.get(real_columns.get('codigo_proveedor', ''), '')).strip(),
@@ -217,6 +218,10 @@ def parse_lista_precios_excel(file_path, proveedor_id):
                     'descuento_porcentaje': descuento
                 }
                 
+                for _k in ('codigo_proveedor', 'codigo_interno'):
+                    if item[_k] == 'nan':
+                        item[_k] = ''
+                # Ignorar filas sin código (de proveedor o interno)
                 if item['codigo_proveedor'] or item['codigo_interno']:
                     items.append(item)
             except:
