@@ -130,13 +130,37 @@ def create_app():
             return jsonify({'status': 'error'}), 503
         return jsonify({'status': 'ok'}), 200
 
-    # Errores no controlados: responder JSON en lugar de HTML de Flask
+    # Páginas de error propias (HTML para el navegador, JSON para la API)
+    _MENSAJES = {
+        404: 'No encontramos la página que buscás.',
+        405: 'Esa acción no está permitida acá.',
+        429: 'Demasiados intentos. Esperá unos minutos y probá de nuevo.',
+        500: 'Tuvimos un problema interno. Ya quedó registrado.',
+    }
+
+    def _pagina_error(code, msg):
+        return f"""<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Error {code} · Gestión de Compras</title>
+<style>body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
+background:#0f172a;color:#e2e8f0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;text-align:center}}
+.box{{padding:32px}}.cod{{font-size:4rem;font-weight:800;color:#dc2626;margin:0}}
+h1{{font-size:1.25rem;font-weight:600}}a{{display:inline-block;margin-top:20px;padding:10px 20px;
+background:#dc2626;color:#fff;border-radius:8px;text-decoration:none;font-weight:600}}</style>
+</head><body><div class="box"><p class="cod">{code}</p><h1>{msg}</h1>
+<a href="/">Volver al inicio</a></div></body></html>""", code
+
     @app.errorhandler(Exception)
     def handle_unexpected_error(e):
-        if isinstance(e, HTTPException):
-            return jsonify({'error': e.description}), e.code
-        app.logger.exception('Error no controlado')
-        return jsonify({'error': 'Error interno del servidor'}), 500
+        code = e.code if isinstance(e, HTTPException) else 500
+        if code == 500:
+            app.logger.exception('Error no controlado')
+        quiere_html = (not request.path.startswith('/api/')
+                       and 'text/html' in (request.headers.get('Accept') or ''))
+        if quiere_html:
+            return _pagina_error(code, _MENSAJES.get(code, 'Ocurrió un error.'))
+        msg = e.description if isinstance(e, HTTPException) else 'Error interno del servidor'
+        return jsonify({'error': msg}), code
     
     # Servir el frontend estático desde el mismo servidor
     # Así la app y la API están en el mismo origen: http://localhost:3000
