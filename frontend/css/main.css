@@ -240,3 +240,7 @@ body {
 .gap-3 {
     gap: var(--spacing-lg);
 }
+
+.login-footer{margin-top:18px;text-align:center;font-size:.8rem;color:var(--text-muted,#94a3b8)}
+.login-footer a{color:inherit;text-decoration:underline}
+.login-footer a:hover{color:var(--primary,#dc2626)}
